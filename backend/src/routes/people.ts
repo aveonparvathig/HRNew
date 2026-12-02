@@ -11,6 +11,7 @@ import { employeeFilesController } from '../controllers/employeeFilesController'
 import { profileController } from '../controllers/profileController';
 import { communicationController as cc } from '../controllers/communicationController';
 import { importController } from '../controllers/importController';
+import { studentController } from '../controllers/studentController';
 import { separationController } from '../controllers/separationController';
 
 const router = Router();
@@ -62,6 +63,11 @@ router.post('/import/files', staffOnly, asyncHandler((req, res) => importControl
 router.get('/import/logs', staffOnly, asyncHandler((req, res) => importController.getLogs(req, res)));
 router.get('/import/logs/:logId', staffOnly, asyncHandler((req, res) => importController.getLog(req, res)));
 
+// Student placement sheet (before /:personId)
+router.get('/students/template.xlsx', staffOnly, asyncHandler((req, res) => studentController.template(req, res)));
+router.get('/students/export.xlsx', staffOnly, asyncHandler((req, res) => studentController.exportXlsx(req, res)));
+router.post('/students/import', staffOnly, asyncHandler((req, res) => studentController.importSheet(req, res)));
+
 // Employee register export
 router.get('/export/employees.csv', staffOnly, asyncHandler((req, res) => peopleController.exportEmployeesCsv(req, res)));
 router.get('/export/employees.xlsx', staffOnly, asyncHandler((req, res) => peopleController.exportEmployeesXlsx(req, res)));
@@ -108,6 +114,10 @@ router.get('/:personId/education', staffOnly, asyncHandler((req, res) => profile
 router.post('/:personId/education', staffOnly, asyncHandler((req, res) => profileController.addEducation(req, res)));
 router.put('/education/:id', staffOnly, asyncHandler((req, res) => profileController.updateEducation(req, res)));
 router.delete('/education/:id', staffOnly, asyncHandler((req, res) => profileController.deleteEducation(req, res)));
+router.get('/:personId/internships', staffOnly, asyncHandler((req, res) => profileController.getInternships(req, res)));
+router.post('/:personId/internships', staffOnly, asyncHandler((req, res) => profileController.addInternship(req, res)));
+router.put('/internships/:id', staffOnly, asyncHandler((req, res) => profileController.updateInternship(req, res)));
+router.delete('/internships/:id', staffOnly, asyncHandler((req, res) => profileController.deleteInternship(req, res)));
 router.get('/:personId/previous-employment', staffOnly, asyncHandler((req, res) => profileController.getPreviousEmployment(req, res)));
 router.post('/:personId/previous-employment', staffOnly, asyncHandler((req, res) => profileController.addPreviousEmployment(req, res)));
 router.put('/previous-employment/:id', staffOnly, asyncHandler((req, res) => profileController.updatePreviousEmployment(req, res)));

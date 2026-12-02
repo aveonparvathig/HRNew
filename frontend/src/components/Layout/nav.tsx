@@ -86,6 +86,7 @@ const RECRUITMENT_ITEMS: NavItem[] = [
 
 const PEOPLE_ITEMS: NavItem[] = [
   { to: '/people', icon: 'users', label: 'People' },
+  { to: '/people/students', icon: 'users', label: 'Students' },
   { to: '/people/org-chart', icon: 'layers', label: 'Organization chart' },
   { to: '/people/letters', icon: 'pen', label: 'Letters', also: ['/people/documents'] },
   { to: '/people/communication', icon: 'megaphone', label: 'Communication' },

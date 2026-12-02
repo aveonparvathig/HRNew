@@ -131,17 +131,18 @@ export function EducationCard({ person }: { person: any }) {
     <div className="card mb-24">
       <div className="card-header">
         <div><h3>Education ({rows.length})</h3></div>
-        <Button size="sm" icon="plus" onClick={() => { setFormError(''); setForm({ qualification: '', institute: '', fromYear: '', toYear: '', grade: '', isHighest: false }); }}>Add qualification</Button>
+        <Button size="sm" icon="plus" onClick={() => { setFormError(''); setForm({ qualification: '', institute: '', board: '', fromYear: '', toYear: '', grade: '', isHighest: false }); }}>Add qualification</Button>
       </div>
       <div className="pp-card-alert"><ErrorAlert message={error} onDismiss={() => setError('')} /></div>
       {rows.length === 0 ? <EmptyState icon="▦" title="No qualifications yet" message="" /> : (
         <div className="table-wrap"><table className="table">
-          <thead><tr><th>Qualification</th><th>Institute</th><th>Years</th><th>Grade</th><th /></tr></thead>
+          <thead><tr><th>Qualification</th><th>Institute</th><th>Board</th><th>Year of passing</th><th>% / Grade</th><th /></tr></thead>
           <tbody>{rows.map(r => (
             <tr key={r.id}>
               <td className="pp-strong">{r.qualification}{r.isHighest && <span className="badge badge-success pp-badge-gap">Highest</span>}</td>
               <td>{r.institute || '—'}</td>
-              <td className="pp-date text-muted">{[r.fromYear, r.toYear].filter(Boolean).join(' – ') || '—'}</td>
+              <td>{r.board || '—'}</td>
+              <td className="pp-date text-muted">{r.toYear || '—'}</td>
               <td>{r.grade || '—'}</td>
               <td><div className="row-actions">
                 <Button size="sm" onClick={() => { setFormError(''); setForm({ ...r, fromYear: r.fromYear || '', toYear: r.toYear || '' }); }}>Edit</Button>
@@ -154,13 +155,87 @@ export function EducationCard({ person }: { person: any }) {
         {form && <form onSubmit={save}>
           <ErrorAlert message={formError} />
           <div className="form-grid mb-14">
-            {field('Qualification *', input(form.qualification, v => setForm({ ...form, qualification: v }), { required: true, placeholder: 'e.g. B.E. CSE' }), true)}
+            {field('Qualification *', input(form.qualification, v => setForm({ ...form, qualification: v }), { required: true, placeholder: 'e.g. SSLC, HSC, UG, PG' }), true)}
             {field('Institute', input(form.institute, v => setForm({ ...form, institute: v })), true)}
+            {field('Board / university', input(form.board, v => setForm({ ...form, board: v })), true)}
             {field('Start year', input(form.fromYear, v => setForm({ ...form, fromYear: v }), { type: 'number', min: 1950, max: 2100, placeholder: '2014' }))}
-            {field('End year', input(form.toYear, v => setForm({ ...form, toYear: v }), { type: 'number', min: 1950, max: 2100, placeholder: '2018' }))}
-            {field('Grade', input(form.grade, v => setForm({ ...form, grade: v }), { placeholder: 'e.g. First class' }))}
+            {field('Year of passing', input(form.toYear, v => setForm({ ...form, toYear: v }), { type: 'number', min: 1950, max: 2100, placeholder: '2018' }))}
+            {field('Percentage / grade', input(form.grade, v => setForm({ ...form, grade: v }), { placeholder: 'e.g. 85%' }))}
           </div>
           <label className="checkbox-field"><input type="checkbox" checked={form.isHighest} onChange={e => setForm({ ...form, isHighest: e.target.checked })} /> Highest qualification</label>
+          <div className="form-actions">
+            <Button variant="ghost" onClick={() => setForm(null)}>Cancel</Button>
+            <Button type="submit" variant="accent" loading={saving}>{saving ? 'Saving…' : 'Save'}</Button>
+          </div>
+        </form>}
+      </Modal>
+    </div>
+  );
+}
+
+// ---- Internships (student placement) -----------------------------------------------------------
+export function InternshipCard({ person }: { person: any }) {
+  const [rows, setRows] = useState<any[] | null>(null);
+  const [error, setError] = useState('');
+  const [form, setForm] = useState<any>(null);
+  const [formError, setFormError] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  const load = useCallback(async () => {
+    try { setRows((await peopleAPI.getInternships(person.id)).data.rows); }
+    catch (e: any) { setError(e.response?.data?.error || 'Failed to load'); }
+  }, [person.id]);
+  useEffect(() => { load(); }, [load]);
+
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault(); setFormError(''); setSaving(true);
+    try {
+      if (form.id) await peopleAPI.updateInternship(form.id, form);
+      else await peopleAPI.addInternship(person.id, form);
+      toast.success('Saved'); setForm(null); load();
+    } catch (err: any) { setFormError(err.response?.data?.error || 'Could not save'); }
+    finally { setSaving(false); }
+  };
+  const remove = async (r: any) => {
+    if (!await confirmDialog({ title: `Remove ${r.company}?`, message: 'This internship will be removed.', confirmLabel: 'Remove', danger: true })) return;
+    try { await peopleAPI.deleteInternship(r.id); load(); } catch (e: any) { setError(e.response?.data?.error || 'Could not remove'); }
+  };
+  if (!rows) return error ? <ErrorAlert message={error} /> : null;
+
+  return (
+    <div className="card mb-24">
+      <div className="card-header">
+        <div><h3>Internship details ({rows.length})</h3></div>
+        <Button size="sm" icon="plus" onClick={() => { setFormError(''); setForm({ company: '', domain: '', technology: '', fromDate: '', toDate: '', duration: '' }); }}>Add internship</Button>
+      </div>
+      <div className="pp-card-alert"><ErrorAlert message={error} onDismiss={() => setError('')} /></div>
+      {rows.length === 0 ? <EmptyState icon="▦" title="No internships yet" message="" /> : (
+        <div className="table-wrap"><table className="table">
+          <thead><tr><th>Company</th><th>Domain</th><th>Technology</th><th>Duration</th><th /></tr></thead>
+          <tbody>{rows.map(r => (
+            <tr key={r.id}>
+              <td className="pp-strong">{r.company}</td>
+              <td>{r.domain || '—'}</td>
+              <td>{r.technology || '—'}</td>
+              <td className="pp-date text-muted">{r.duration || [r.fromDate && formatDate(r.fromDate), r.toDate && formatDate(r.toDate)].filter(Boolean).join(' – ') || '—'}</td>
+              <td><div className="row-actions">
+                <Button size="sm" onClick={() => { setFormError(''); setForm({ ...r, fromDate: r.fromDate || '', toDate: r.toDate || '' }); }}>Edit</Button>
+                <Button variant="danger" size="sm" onClick={() => remove(r)}>Remove</Button>
+              </div></td>
+            </tr>))}</tbody>
+        </table></div>
+      )}
+      <Modal title={form?.id ? 'Edit internship' : 'Add internship'} open={Boolean(form)} onClose={() => setForm(null)}>
+        {form && <form onSubmit={save}>
+          <ErrorAlert message={formError} />
+          <div className="form-grid mb-14">
+            {field('Company name *', input(form.company, v => setForm({ ...form, company: v }), { required: true, maxLength: 150 }), true)}
+            {field('Domain', input(form.domain, v => setForm({ ...form, domain: v }), { placeholder: 'e.g. Web development' }))}
+            {field('Technology', input(form.technology, v => setForm({ ...form, technology: v }), { placeholder: 'e.g. React, Node.js' }))}
+            {field('From', input(form.fromDate, v => setForm({ ...form, fromDate: v }), { type: 'date' }))}
+            {field('To', input(form.toDate, v => setForm({ ...form, toDate: v }), { type: 'date' }))}
+            {field('Duration', input(form.duration, v => setForm({ ...form, duration: v }), { placeholder: 'e.g. 3 months' }))}
+          </div>
           <div className="form-actions">
             <Button variant="ghost" onClick={() => setForm(null)}>Cancel</Button>
             <Button type="submit" variant="accent" loading={saving}>{saving ? 'Saving…' : 'Save'}</Button>

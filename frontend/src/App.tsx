@@ -34,6 +34,7 @@ const Letters = lazy(() => import('./pages/People/Letters'));
 const Communication = lazy(() => import('./pages/People/Communication'));
 const MyUpdates = lazy(() => import('./pages/My/MyUpdates'));
 const IdentityDocuments = lazy(() => import('./pages/People/IdentityDocuments'));
+const Students = lazy(() => import('./pages/People/Students'));
 const PeopleImport = lazy(() => import('./pages/People/Import'));
 const MyDocuments = lazy(() => import('./pages/My/MyDocuments'));
 const MyLetter = lazy(() => import('./pages/My/MyLetter'));
@@ -162,6 +163,7 @@ function App() {
             <Route path="/people/letters" element={<RequireRole roles={SA_HR}><Letters /></RequireRole>} />
             <Route path="/people/communication" element={<RequireRole roles={SA_HR}><Communication /></RequireRole>} />
             <Route path="/people/identity-documents" element={<RequireRole roles={SA_HR}><IdentityDocuments /></RequireRole>} />
+            <Route path="/people/students" element={<RequireRole roles={SA_HR}><Students /></RequireRole>} />
             <Route path="/people/import" element={<RequireRole roles={SA_HR}><PeopleImport /></RequireRole>} />
             <Route path="/people/:personId" element={<PersonDetail />} />
             <Route path="/proposals" element={<RequireRole roles={SA_MKT}><ProposalBuilder /></RequireRole>} />

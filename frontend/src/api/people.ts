@@ -60,6 +60,7 @@ export const peopleAPI = {
 
   // Bulk imports: a dry run first, then the same call with dryRun false
   importEmployees: (data: any) => apiClient.post('/people/import/employees', data),
+  importStudents: (data: any) => apiClient.post('/people/students/import', data),
   importRevisions: (data: any) => apiClient.post('/people/import/revisions', data),
   // Photos and documents named by employee code: match the names, then send the files in batches
   matchImportFiles: (data: { kind: string; fileNames: string[] }) => apiClient.post('/people/import/files/match', data),
@@ -111,6 +112,10 @@ export const peopleAPI = {
   addEducation: (personId: string, data: any) => apiClient.post(`/people/${personId}/education`, data),
   updateEducation: (id: string, data: any) => apiClient.put(`/people/education/${id}`, data),
   deleteEducation: (id: string) => apiClient.delete(`/people/education/${id}`),
+  getInternships: (personId: string) => apiClient.get(`/people/${personId}/internships`),
+  addInternship: (personId: string, data: any) => apiClient.post(`/people/${personId}/internships`, data),
+  updateInternship: (id: string, data: any) => apiClient.put(`/people/internships/${id}`, data),
+  deleteInternship: (id: string) => apiClient.delete(`/people/internships/${id}`),
   getPreviousEmployment: (personId: string) => apiClient.get(`/people/${personId}/previous-employment`),
   addPreviousEmployment: (personId: string, data: any) => apiClient.post(`/people/${personId}/previous-employment`, data),
   updatePreviousEmployment: (id: string, data: any) => apiClient.put(`/people/previous-employment/${id}`, data),
