@@ -65,4 +65,4 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
 ENTRYPOINT ["dumb-init", "--"]
 # If a prior migration is stuck in the failed state (P3009), clear it so the
 # corrected, idempotent migration re-applies; harmless once it's applied.
-CMD ["sh", "-c", "npx prisma migrate resolve --rolled-back 20261025090000_org_client_logos || true; npx prisma migrate deploy && node dist/server.js"]
+CMD ["sh", "-c", "npx prisma migrate resolve --rolled-back 20261025090000_org_client_logos || true; npx prisma migrate resolve --rolled-back 20261202090000_student_placement || true; npx prisma migrate deploy && node dist/server.js"]

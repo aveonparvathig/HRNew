@@ -1,5 +1,5 @@
 -- AlterTable: student placement details on the person registry
-ALTER TABLE "Person" ADD COLUMN "technologies" TEXT NOT NULL DEFAULT '',
+ALTER TABLE "people" ADD COLUMN "technologies" TEXT NOT NULL DEFAULT '',
 ADD COLUMN "placementCoordinator" TEXT NOT NULL DEFAULT '',
 ADD COLUMN "placementCoordinatorNo" TEXT NOT NULL DEFAULT '',
 ADD COLUMN "hodName" TEXT NOT NULL DEFAULT '',
@@ -31,4 +31,4 @@ CREATE TABLE "internships" (
 CREATE INDEX "internships_organizationId_personId_idx" ON "internships"("organizationId", "personId");
 
 -- AddForeignKey
-ALTER TABLE "internships" ADD CONSTRAINT "internships_personId_fkey" FOREIGN KEY ("personId") REFERENCES "Person"("id") ON DELETE CASCADE ON UPDATE CASCADE;
+ALTER TABLE "internships" ADD CONSTRAINT "internships_personId_fkey" FOREIGN KEY ("personId") REFERENCES "people"("id") ON DELETE CASCADE ON UPDATE CASCADE;
