@@ -216,6 +216,13 @@ function personData(b: any) {
     collegeName: str(b.collegeName),
     collegeAddress: str(b.collegeAddress),
     internshipRole: str(b.internshipRole),
+    technologies: str(b.technologies),
+    placementCoordinator: str(b.placementCoordinator),
+    placementCoordinatorNo: str(b.placementCoordinatorNo),
+    hodName: str(b.hodName),
+    collegePhone: str(b.collegePhone),
+    collegeEmail: str(b.collegeEmail),
+    tempAddress: str(b.tempAddress),
     startDate: dateOrNull(b.startDate),
     endDate: dateOrNull(b.endDate),
   };

@@ -531,6 +531,14 @@ model Person {
   internshipRole String  @default("")
   startDate      String?
   endDate        String?
+  // Student placement details
+  technologies            String @default("") // technologies known, comma separated
+  placementCoordinator    String @default("")
+  placementCoordinatorNo  String @default("")
+  hodName                 String @default("")
+  collegePhone            String @default("")
+  collegeEmail            String @default("")
+  tempAddress             String @default("") // temporary address; address is present, permanentAddress below
 
   // HR profile: fuller personal (phase 24). address above is the present
   // address; parentSpouseName is kept for the PF/ESI registers and is set
@@ -576,6 +584,7 @@ model Person {
   perquisiteValues    PerquisiteValue[]
   recurringComponents RecurringComponent[]
   positionChanges     PositionChange[]
+  internships         Internship[]
 
   // The employer's contribution to the National Pension System, as a
   // share of Basic + DA (0 = none), and the employee's PRAN
@@ -732,9 +741,10 @@ model Education {
   personId       String
   qualification  String
   institute      String   @default("")
+  board          String   @default("") // board / university
   fromYear       Int?
-  toYear         Int?
-  grade          String   @default("")
+  toYear         Int? // year of passing
+  grade          String   @default("") // percentage or grade
   isHighest      Boolean  @default(false)
   sortOrder      Int      @default(0)
   createdAt      DateTime @default(now())
@@ -744,6 +754,27 @@ model Education {
 
   @@index([organizationId, personId])
   @@map("education")
+}
+
+// A student's internships: where, what domain and technology, and for how long.
+model Internship {
+  id             String   @id @default(cuid())
+  organizationId String
+  personId       String
+  company        String
+  domain         String   @default("")
+  technology     String   @default("")
+  fromDate       String? // "YYYY-MM-DD"
+  toDate         String?
+  duration       String   @default("") // free text, e.g. "3 months"
+  sortOrder      Int      @default(0)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  person Person @relation(fields: [personId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId, personId])
+  @@map("internships")
 }
 
 // Where an employee worked before. Total prior experience is worked out

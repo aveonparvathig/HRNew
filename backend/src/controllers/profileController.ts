@@ -9,7 +9,7 @@ import { todayIST } from '../services/payroll/loanLedger';
 import { loadFile, removeStored, saveFile } from '../services/fileStore';
 import { MAX_DOCUMENT_BYTES, base64Bytes, cleanFileName, sizeLabel, sniffMime } from '../services/documentCalc';
 import {
-  IDENTITY_DOC_TYPES, educationInput, expiringWithin, familyMemberInput, identityDocInput, isExpired,
+  IDENTITY_DOC_TYPES, educationInput, expiringWithin, familyMemberInput, identityDocInput, internshipInput, isExpired,
   nomineeShareProblem, previousEmploymentInput, profileIdentityRows, totalExperience,
 } from '../services/profileCalc';
 
@@ -23,6 +23,9 @@ async function fetchPerson(personId: string, organizationId: string) {
   if (!person) throw new AppError(404, 'Person not found');
   return person;
 }
+
+const internshipList = (organizationId: string, personId: string) =>
+  prisma.internship.findMany({ where: { organizationId, personId }, orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }] });
 
 const nextSort = (rows: { sortOrder: number }[]) => (rows.length ? Math.max(...rows.map(r => r.sortOrder)) + 1 : 0);
 
@@ -137,6 +140,41 @@ export const profileController = {
     if (!row) throw new AppError(404, 'Qualification not found');
     await prisma.education.delete({ where: { id: row.id } });
     res.json({ rows: await prisma.education.findMany({ where: { organizationId: orgId, personId: row.personId }, orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }] }) });
+  },
+
+  // ---- Internships (student placement) -------------------------------------
+  async getInternships(req: any, res: Response) {
+    const orgId = req.user?.organizationId;
+    const person = await fetchPerson(req.params.personId, orgId);
+    res.json({ rows: await internshipList(orgId, person.id) });
+  },
+
+  async addInternship(req: any, res: Response) {
+    const orgId = req.user?.organizationId;
+    const person = await fetchPerson(req.params.personId, orgId);
+    const input = internshipInput(req.body);
+    if (typeof input === 'string') throw new AppError(400, input);
+    const rows = await internshipList(orgId, person.id);
+    await prisma.internship.create({ data: { organizationId: orgId, personId: person.id, ...(input as any), sortOrder: nextSort(rows) } });
+    res.status(201).json({ rows: await internshipList(orgId, person.id) });
+  },
+
+  async updateInternship(req: any, res: Response) {
+    const orgId = req.user?.organizationId;
+    const row = await prisma.internship.findFirst({ where: { id: req.params.id, organizationId: orgId } });
+    if (!row) throw new AppError(404, 'Internship not found');
+    const input = internshipInput(req.body);
+    if (typeof input === 'string') throw new AppError(400, input);
+    await prisma.internship.update({ where: { id: row.id }, data: input });
+    res.json({ rows: await internshipList(orgId, row.personId) });
+  },
+
+  async deleteInternship(req: any, res: Response) {
+    const orgId = req.user?.organizationId;
+    const row = await prisma.internship.findFirst({ where: { id: req.params.id, organizationId: orgId } });
+    if (!row) throw new AppError(404, 'Internship not found');
+    await prisma.internship.delete({ where: { id: row.id } });
+    res.json({ rows: await internshipList(orgId, row.personId) });
   },
 
   // ---- Previous employment -------------------------------------------------

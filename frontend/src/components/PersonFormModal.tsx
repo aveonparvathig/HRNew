@@ -62,6 +62,8 @@ const EMPTY = {
   // intern
   rollNumber: '', course: '', collegeName: '', collegeAddress: '',
   internshipRole: '', startDate: '', endDate: '',
+  technologies: '', placementCoordinator: '', placementCoordinatorNo: '',
+  hodName: '', collegePhone: '', collegeEmail: '', tempAddress: '',
 };
 
 // Mirror the original PIL logic: resize to max 512px, JPEG
@@ -93,7 +95,8 @@ const EMPLOYEE_SECTIONS = [
 ];
 const INTERN_SECTIONS = [
   { id: 'sec-basics', label: 'Basics' },
-  { id: 'sec-internship', label: 'Internship' },
+  { id: 'sec-personal', label: 'Personal' },
+  { id: 'sec-internship', label: 'Internship & college' },
   { id: 'sec-contact', label: 'Contact' },
   { id: 'sec-notes', label: 'Notes' },
 ];
@@ -427,18 +430,38 @@ export default function PersonFormModal({ open, onClose, person, defaultKind, me
               </SectionCard>
             </>
           ) : (
-            /* 2 — Internship */
-            <SectionCard id="sec-internship" title="Internship" description="The college, course and the period of the internship.">
-              <FieldGrid>
-                <F {...fp} label="Internship role" k="internshipRole" placeholder="e.g. Web Development Intern" />
-                <F {...fp} label="Roll number" k="rollNumber" />
-                <F {...fp} label="Course" k="course" placeholder="e.g. B.E. CSE" />
-                <F {...fp} label="College name" k="collegeName" />
-                <F {...fp} label="Start date" k="startDate" type="date" />
-                <F {...fp} label="End date" k="endDate" type="date" />
-                <F {...fp} label="College address" k="collegeAddress" type="textarea" full />
-              </FieldGrid>
-            </SectionCard>
+            /* 2 — Student personal, then internship & college */
+            <>
+              <SectionCard id="sec-personal" title="Personal" description="Identity details kept for placement records. Visible to HR only.">
+                <FieldGrid>
+                  <F {...fp} label="Date of birth" k="dateOfBirth" type="date" />
+                  <F {...fp} label="Blood group" k="bloodGroup" list="BLOOD_GROUP" />
+                  <F {...fp} label="Marital status" k="maritalStatus" list="MARITAL_STATUS" />
+                  <F {...fp} label="Parent name" k="fatherName" />
+                  <F {...fp} label="PAN number" k="panNumber" placeholder="ABCDE1234F" />
+                  <F {...fp} label="Aadhaar number" k="aadharNo" placeholder="XXXX XXXX XXXX" inputMode="numeric"
+                    help="Only the last four digits show in lists." />
+                  <F {...fp} label="Emergency number" k="emergencyNo" type="tel" />
+                  <F {...fp} label="Technology known" k="technologies" placeholder="e.g. React, Node.js, SQL" />
+                </FieldGrid>
+              </SectionCard>
+              <SectionCard id="sec-internship" title="Internship & college" description="The college, its HOD and the placement coordinator, with the current internship period.">
+                <FieldGrid>
+                  <F {...fp} label="Internship role" k="internshipRole" placeholder="e.g. Web Development Intern" />
+                  <F {...fp} label="Roll number" k="rollNumber" />
+                  <F {...fp} label="Course" k="course" placeholder="e.g. B.E. CSE" />
+                  <F {...fp} label="Date of joining" k="startDate" type="date" />
+                  <F {...fp} label="End date" k="endDate" type="date" />
+                  <F {...fp} label="College name" k="collegeName" />
+                  <F {...fp} label="HOD name" k="hodName" />
+                  <F {...fp} label="College contact number" k="collegePhone" type="tel" />
+                  <F {...fp} label="College email" k="collegeEmail" type="email" />
+                  <F {...fp} label="Placement coordinator" k="placementCoordinator" />
+                  <F {...fp} label="Coordinator contact number" k="placementCoordinatorNo" type="tel" />
+                  <F {...fp} label="College address" k="collegeAddress" type="textarea" full />
+                </FieldGrid>
+              </SectionCard>
+            </>
           )}
 
           {/* Contact */}
@@ -451,7 +474,8 @@ export default function PersonFormModal({ open, onClose, person, defaultKind, me
               {!isIntern && <F {...fp} label="Emergency contact" k="emergencyName" placeholder="Name" />}
               {!isIntern && <F {...fp} label="Emergency relationship" k="emergencyRelation" placeholder="e.g. Spouse" />}
               {!isIntern && <F {...fp} label="Emergency number" k="emergencyNo" type="tel" />}
-              <F {...fp} label={isIntern ? 'Address' : 'Present address'} k="address" type="textarea" full />
+              <F {...fp} label={isIntern ? 'Permanent address' : 'Present address'} k={isIntern ? 'permanentAddress' : 'address'} type="textarea" full />
+              {isIntern && <F {...fp} label="Temporary address" k="tempAddress" type="textarea" full />}
               {!isIntern && (
                 <Field label="Permanent address" htmlFor="pf-permanentAddress" full
                   right={(

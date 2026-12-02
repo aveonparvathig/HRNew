@@ -183,9 +183,27 @@ export function educationInput(b: any): string | Record<string, any> {
     return 'The start year cannot be after the end year';
   }
   return {
-    qualification, institute: clean(b.institute, 150),
+    qualification, institute: clean(b.institute, 150), board: clean(b.board, 120),
     fromYear: fromYear as number | null, toYear: toYear as number | null,
     grade: clean(b.grade, 40), isHighest: Boolean(b.isHighest),
+  };
+}
+
+// ---- Internships (student placement) -----------------------------------------------------------
+export function internshipInput(b: any): string | Record<string, any> {
+  const company = clean(b.company, 150);
+  if (!company) return 'Enter the company name';
+  const fromDate = dateField(b.fromDate, 'the start date');
+  if (fromDate && typeof fromDate === 'object') return fromDate.error;
+  const toDate = dateField(b.toDate, 'the end date');
+  if (toDate && typeof toDate === 'object') return toDate.error;
+  if (typeof fromDate === 'string' && typeof toDate === 'string' && fromDate > toDate) {
+    return 'The start date cannot be after the end date';
+  }
+  return {
+    company, domain: clean(b.domain, 120), technology: clean(b.technology, 200),
+    fromDate: fromDate as string | null, toDate: toDate as string | null,
+    duration: clean(b.duration, 40),
   };
 }
 

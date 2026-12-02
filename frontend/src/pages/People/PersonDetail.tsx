@@ -23,6 +23,7 @@ import PersonTaxCard from '../../components/PersonTaxCard';
 import PersonPayCard from '../../components/PersonPayCard';
 import { EXPENSE_STATUS_TONES } from '../Expenses/ExpensesList';
 import { confirmDialog } from '../../components/feedback';
+import { EducationCard, InternshipCard } from '../../components/ProfileCards';
 
 const RESIDENTIAL_LABELS: Record<string, string> = {
   RESIDENT: 'Resident', NON_RESIDENT: 'Non-resident', NOT_ORDINARILY_RESIDENT: 'Not ordinarily resident',
@@ -233,7 +234,15 @@ export default function PersonDetail() {
           {!isIntern && person.isDirector && <InfoRow label="Director" value="Yes" />}
           {!isIntern && <InfoRow label="Aadhaar" value={person.aadharNo} />}
           <InfoRow label={isIntern ? 'Address' : 'Present address'} value={person.address} />
-          {!isIntern && person.permanentAddress && <InfoRow label="Permanent address" value={person.permanentAddress} />}
+          {person.permanentAddress && <InfoRow label="Permanent address" value={person.permanentAddress} />}
+          {isIntern && <InfoRow label="Temporary address" value={person.tempAddress} />}
+          {isIntern && <InfoRow label="Date of birth" value={person.dateOfBirth && formatDate(person.dateOfBirth)} />}
+          {isIntern && <InfoRow label="Blood group" value={person.bloodGroup} />}
+          {isIntern && <InfoRow label="Marital status" value={person.maritalStatus} />}
+          {isIntern && <InfoRow label="Parent name" value={person.fatherName || person.parentSpouseName} />}
+          {isIntern && <InfoRow label="Emergency number" value={person.emergencyNo} />}
+          {isIntern && <InfoRow label="PAN" value={person.panNumber} />}
+          {isIntern && <InfoRow label="Aadhaar" value={person.aadharNo} />}
           {person.notes && <InfoRow label="Notes" value={person.notes} />}
         </div>
 
@@ -244,6 +253,11 @@ export default function PersonDetail() {
             <InfoRow label="Course" value={person.course} />
             <InfoRow label="Roll number" value={person.rollNumber} />
             <InfoRow label="Role" value={person.internshipRole} />
+            <InfoRow label="Technology known" value={person.technologies} />
+            <InfoRow label="HOD" value={person.hodName} />
+            <InfoRow label="College contact" value={[person.collegePhone, person.collegeEmail].filter(Boolean).join(' · ')} />
+            <InfoRow label="College address" value={person.collegeAddress} />
+            <InfoRow label="Placement coordinator" value={[person.placementCoordinator, person.placementCoordinatorNo].filter(Boolean).join(' · ')} />
             <InfoRow label="Period" value={
               person.startDate
                 ? `${formatDate(person.startDate)}${person.endDate ? ' → ' + formatDate(person.endDate) : ''}`
@@ -421,6 +435,8 @@ export default function PersonDetail() {
         )}
       </div>
 
+      {canManagePeople && isIntern && <EducationCard person={person} />}
+      {canManagePeople && isIntern && <InternshipCard person={person} />}
       {canManagePeople && <EmployeeFilesCard person={person} />}
       {canManagePeople && !isIntern && person.isEmployee && (
         <SeparationCard person={person} onChanged={fetchData}

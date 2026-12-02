@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   maskAadhaar, canSeeFullAadhaar, personalInput, profileData, familyMemberInput, nomineeShareProblem,
   educationInput, previousEmploymentInput, monthsBetween, totalExperience, identityDocInput, expiringWithin,
-  isExpired, profileIdentityRows,
+  isExpired, profileIdentityRows, internshipInput,
 } from '../profileCalc';
 
 describe('Aadhaar masking', () => {
@@ -73,7 +73,7 @@ describe('education', () => {
   it('needs a qualification and sane years', () => {
     expect(educationInput({ qualification: '' })).toMatch(/qualification/);
     expect(educationInput({ qualification: 'B.E.', fromYear: '2014', toYear: '2018', grade: 'First class', isHighest: true }))
-      .toEqual({ qualification: 'B.E.', institute: '', fromYear: 2014, toYear: 2018, grade: 'First class', isHighest: true });
+      .toEqual({ qualification: 'B.E.', institute: '', board: '', fromYear: 2014, toYear: 2018, grade: 'First class', isHighest: true });
     expect(educationInput({ qualification: 'B.E.', fromYear: '2018', toYear: '2014' })).toMatch(/start year cannot be after/);
     expect(educationInput({ qualification: 'B.E.', fromYear: '1800' })).toMatch(/valid start year/);
   });
@@ -129,5 +129,25 @@ describe('identity documents', () => {
     expect(profileIdentityRows(person, new Set(['PAN', 'AADHAAR']))).toEqual([]);
     expect(profileIdentityRows({ name: 'X' }, new Set())).toEqual([]);
     expect(profileIdentityRows(person, new Set())[0]).toMatchObject({ id: null, fromProfile: true, number: 'ABCDE1234F' });
+  });
+});
+
+describe('internshipInput', () => {
+  it('needs a company', () => {
+    expect(internshipInput({ company: ' ' })).toBe('Enter the company name');
+  });
+  it('rejects an end date before the start', () => {
+    expect(internshipInput({ company: 'Acme', fromDate: '2026-06-01', toDate: '2026-05-01' }))
+      .toBe('The start date cannot be after the end date');
+  });
+  it('rejects an invalid date', () => {
+    expect(internshipInput({ company: 'Acme', fromDate: '2026-13-40' })).toMatch(/valid/);
+  });
+  it('cleans a valid row', () => {
+    expect(internshipInput({ company: ' Acme ', domain: 'Web', technology: 'React', fromDate: '2026-01-01', toDate: '2026-03-31', duration: '3 months' }))
+      .toEqual({ company: 'Acme', domain: 'Web', technology: 'React', fromDate: '2026-01-01', toDate: '2026-03-31', duration: '3 months' });
+  });
+  it('keeps board on a qualification', () => {
+    expect((educationInput({ qualification: 'SSLC', board: 'State Board', toYear: 2018, grade: '85' }) as any).board).toBe('State Board');
   });
 });
