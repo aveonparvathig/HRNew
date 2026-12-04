@@ -104,17 +104,14 @@ describe('computePricing — flat fee per year model', () => {
     expect(perYearTerms(1).join(' ')).toContain('contract term of 1 year.');
   });
 
-  it('document shows the year-wise table and label, not per-student wording', () => {
+  it('document shows the flat-fee label, no year-wise table and no per-student wording', () => {
     const { html, selectionLabel, pricing } = renderProposalHtml({ name: 'Aveon' }, {
       ...base, clientName: 'Flat Fee College', selectionMode: 'BUNDLE',
     });
     expect(selectionLabel).toContain('Flat fee / year');
     expect(pricing.grandTotal).toBe(147500);
-    expect(html).toContain('Year-wise Commercials');
-    expect(html).toContain('Year 3');
-    expect(html).not.toContain('Year 4');
-    expect(html).toContain('Total for 3 Years');
-    expect(html).toContain('4,42,500.00');
+    expect(html).not.toContain('Year-wise Commercials');
+    expect(html).not.toContain('Total for 3 Years');
     expect(html).toContain('Currently Waived Off');
     expect(html).not.toContain('per student per year + GST');
     expect(html).not.toContain('Total Price Per Student');
