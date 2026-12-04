@@ -15,6 +15,9 @@ export const SECTION_LABELS: Record<string, string> = {
 };
 const ALL_SECTIONS = Object.fromEntries(Object.keys(SECTION_LABELS).map(k => [k, true]));
 
+// Longest contract term for the flat-fee-per-year model (matches the server).
+const MAX_CONTRACT_YEARS = 10;
+
 const EMPTY = {
   clientName: '', clientAddress: '', toAddress: 'The Principal / The Management',
   preparedBy: '', proposalDate: new Date().toISOString().split('T')[0],
@@ -23,6 +26,7 @@ const EMPTY = {
   pricingModel: 'PER_STUDENT',
   pricePerUnit: '', minimumStudentCommitment: '',
   oneTimePrice: '', amcAmount: '', amcPercent: '',
+  annualFee: '', contractYears: '3',
   oneTimeImplementationFee: '', waiveOneTimeFee: true,
   gstPercent: '18', includeYear1Cost: true,
   authorizedSignatoryName: '', authorizedSignatoryDesignation: '',
@@ -150,6 +154,17 @@ export default function ProposalBuilder() {
     const gst = Number(form.gstPercent) || 0;
     const impl = form.waiveOneTimeFee ? 0 : Number(form.oneTimeImplementationFee) || 0;
     let base = 0;
+    if (form.pricingModel === 'PER_YEAR') {
+      // Flat fee per year: the same fee every year; the setup fee (if charged)
+      // falls in Year 1 only. Mirrors computePricing on the server.
+      const fee = Number(form.annualFee) || 0;
+      const years = Math.min(Math.max(parseInt(form.contractYears) || 1, 1), MAX_CONTRACT_YEARS);
+      const subtotal = fee + impl;
+      const gstAmt = subtotal * gst / 100;
+      const grand = subtotal + gstAmt;
+      const perYear = fee * (1 + gst / 100);
+      return { subtotal, gstAmt, grand, years, perYear, contractTotal: grand + perYear * (years - 1) };
+    }
     if (form.pricingModel === 'ONE_TIME') {
       base = Number(form.oneTimePrice) || 0;
     } else {
@@ -160,7 +175,7 @@ export default function ProposalBuilder() {
     }
     const subtotal = base + impl;
     const gstAmt = subtotal * gst / 100;
-    return { subtotal, gstAmt, grand: subtotal + gstAmt };
+    return { subtotal, gstAmt, grand: subtotal + gstAmt, years: 0, perYear: 0, contractTotal: 0 };
   }, [form, catalog]);
 
   const suggestedCustomPrice = useMemo(() => {
@@ -192,6 +207,8 @@ export default function ProposalBuilder() {
     (modulesByCategory[m.category] ||= []).push(m);
   }
   const isOneTime = form.pricingModel === 'ONE_TIME';
+  const isPerYear = form.pricingModel === 'PER_YEAR';
+  const isPerStudent = !isOneTime && !isPerYear;
 
   return (
     <>
@@ -361,14 +378,33 @@ export default function ProposalBuilder() {
         <div className="card card-pad mb-24">
           <div className="form-section-title"><span className="step-dot">3</span> Commercials</div>
           <div className="segmented mp-segmented" role="group" aria-label="Pricing model">
-            <button type="button" className={!isOneTime ? 'active' : ''} aria-pressed={!isOneTime}
+            <button type="button" className={isPerStudent ? 'active' : ''} aria-pressed={isPerStudent}
               onClick={() => set('pricingModel', 'PER_STUDENT')}>Per student / year</button>
             <button type="button" className={isOneTime ? 'active' : ''} aria-pressed={isOneTime}
               onClick={() => set('pricingModel', 'ONE_TIME')}>One-time + AMC</button>
+            <button type="button" className={isPerYear ? 'active' : ''} aria-pressed={isPerYear}
+              onClick={() => set('pricingModel', 'PER_YEAR')}>Flat fee / year</button>
           </div>
 
           <div className="form-grid mb-14">
-            {!isOneTime ? (
+            {isPerYear ? (
+              <>
+                <div className="field">
+                  <label htmlFor="pb-annual-fee">Annual fee (per year) *</label>
+                  <div className="input-unit"><span className="unit">₹</span>
+                    <input id="pb-annual-fee" className="input" type="number" min={1} step="0.01" required
+                      value={form.annualFee} onChange={e => set('annualFee', e.target.value)} />
+                  </div>
+                  <span className="hint">One fixed amount for the whole institution — no student count. GST is added for each year.</span>
+                </div>
+                <div className="field">
+                  <label htmlFor="pb-contract-years">Number of years *</label>
+                  <input id="pb-contract-years" className="input" type="number" min={1} max={MAX_CONTRACT_YEARS} step={1} required
+                    value={form.contractYears} onChange={e => set('contractYears', e.target.value)} />
+                  <span className="hint">The document lists each year with GST and a total for the full term.</span>
+                </div>
+              </>
+            ) : isPerStudent ? (
               <>
                 <div className="field">
                   <label htmlFor="pb-rate">Rate per student / year *</label>
@@ -436,6 +472,12 @@ export default function ProposalBuilder() {
             <div className="calc-row"><span>Subtotal</span><span className="amount num">{formatINR(totals.subtotal)}</span></div>
             <div className="calc-row"><span>GST @ {form.gstPercent || 0}%</span><span className="amount num">{formatINR(totals.gstAmt)}</span></div>
             <div className="calc-row total"><span>Year-1 total</span><span className="amount num">{formatINR(totals.grand)}</span></div>
+            {isPerYear && (
+              <>
+                <div className="calc-row"><span>Each later year (incl. GST)</span><span className="amount num">{formatINR(totals.perYear)}</span></div>
+                <div className="calc-row total"><span>Total for {totals.years} year{totals.years === 1 ? '' : 's'}</span><span className="amount num">{formatINR(totals.contractTotal)}</span></div>
+              </>
+            )}
           </div>
         </div>
 
