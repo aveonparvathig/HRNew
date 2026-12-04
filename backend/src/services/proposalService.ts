@@ -309,9 +309,6 @@ export function renderProposalHtml(brand: any, d: any): { html: string; pricing:
   table.price .amt { text-align: right; white-space: nowrap; font-weight: 700; width: 180px; }
   table.price .total td { background: #f1f5ff; font-size: 15px; font-weight: 700; }
   /* Year-wise table (flat fee per year) */
-  h3.yr-title { font-size: 15px; color: #212936; margin: 20px 0 2px; break-after: avoid; }
-  table.price.yr .amt { width: 150px; font-weight: 600; }
-  table.price.yr th.r { text-align: right; }
   .strike { text-decoration: line-through; color: #9ca3af; font-weight: 400; }
   .waived { color: #059669; font-weight: 700; }
   .bonus { color: #b45309; font-size: 12px; margin-top: 4px; }
@@ -522,15 +519,6 @@ export function renderProposalHtml(brand: any, d: any): { html: string; pricing:
       <tr><td></td><td>${esc(pricing.amc.label)}${pricing.amc.percent ? `<div class="note">${pricing.amc.percent}% of license fee</div>` : ''}</td>
         <td class="amt">${money2(pricing.amc.amount)} <div class="note">+ GST = ${money2(pricing.amc.totalWithGst)}</div></td></tr>` : ''}
   </table>
-  ${pricing.model === 'PER_YEAR' ? `
-  <h3 class="yr-title">Year-wise Commercials</h3>
-  <table class="price yr">
-    <tr><th>Year</th><th class="r">Amount (Rs.)</th><th class="r">GST @ ${pricing.gstPercent}% (Rs.)</th><th class="r">Total (Rs.)</th></tr>
-    ${pricing.years.map((y: any) => `
-      <tr><td>Year ${y.year}${y.year === 1 && pricing.implementation.amount ? '<div class="note">incl. one-time implementation fee</div>' : ''}</td>
-        <td class="amt">${money2(y.amount)}</td><td class="amt">${money2(y.gstAmount)}</td><td class="amt">${money2(y.total)}</td></tr>`).join('')}
-    <tr class="total"><td colspan="3">Total for ${pricing.contractYears} Year${pricing.contractYears === 1 ? '' : 's'} (incl. GST)</td><td class="amt">${money2(pricing.contractTotal)}</td></tr>
-  </table>` : ''}
   ${bundle && pricing.model !== 'PER_YEAR' ? `<p class="note" style="margin-top:8px;">₹${money2(bundle.bundle_price_per_student || 0)} per student per year + GST ${pricing.gstPercent}%.</p>` : ''}
 
   ${S.implementation ? `
