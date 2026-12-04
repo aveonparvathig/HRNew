@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { computePricing, resolveSelection } from '../proposalService';
+import { computePricing, perYearTerms, renderProposalHtml, resolveSelection } from '../proposalService';
 import { CATALOG } from '../../data/proposalCatalog';
 
 describe('resolveSelection', () => {
@@ -59,6 +59,65 @@ describe('computePricing — one-time + AMC model', () => {
     expect(p.amc.amount).toBe(100000);
     expect(p.amc.gstAmount).toBe(18000);
     expect(p.amc.totalWithGst).toBe(118000);
+  });
+});
+
+describe('computePricing — flat fee per year model', () => {
+  const base = {
+    bundle: 'CMS_FULL', pricingModel: 'PER_YEAR',
+    annualFee: 125000, contractYears: 3,
+    oneTimeImplementationFee: 350000, waiveOneTimeFee: true,
+    gstPercent: 18,
+  };
+
+  it('same fee every year, each + GST, with a total for the term', () => {
+    const p = computePricing(base);
+    expect(p.model).toBe('PER_YEAR');
+    expect(p.annual.amount).toBe(125000);
+    expect(p.years.map((y: any) => y.total)).toEqual([147500, 147500, 147500]);
+    expect(p.years[2]).toEqual({ year: 3, amount: 125000, gstAmount: 22500, total: 147500 });
+    expect(p.contractTotal).toBe(442500);
+    // subtotal / gst / grandTotal stay the Year-1 payable
+    expect(p.subtotal).toBe(125000);
+    expect(p.gstAmount).toBe(22500);
+    expect(p.grandTotal).toBe(147500);
+  });
+
+  it('unwaived implementation fee lands in Year 1 only', () => {
+    const p = computePricing({ ...base, contractYears: 2, oneTimeImplementationFee: 50000, waiveOneTimeFee: false });
+    expect(p.years.map((y: any) => y.total)).toEqual([206500, 147500]);
+    expect(p.grandTotal).toBe(206500);
+    expect(p.contractTotal).toBe(354000);
+  });
+
+  it('contract term is clamped to 1–10 years and defaults to 3', () => {
+    expect(computePricing({ ...base, contractYears: 0 }).contractYears).toBe(1);
+    expect(computePricing({ ...base, contractYears: 25 }).contractYears).toBe(10);
+    expect(computePricing({ ...base, contractYears: '' }).contractYears).toBe(3);
+  });
+
+  it('terms swap the license-escalation clause for a fixed-term one', () => {
+    const terms = perYearTerms(3);
+    expect(terms).toHaveLength(CATALOG.defaultTerms.length);
+    expect(terms.join(' ')).toContain('The annual fee shall remain fixed for the contract term of 3 years.');
+    expect(terms.join(' ')).not.toContain('The license fee shall remain fixed');
+    expect(perYearTerms(1).join(' ')).toContain('contract term of 1 year.');
+  });
+
+  it('document shows the year-wise table and label, not per-student wording', () => {
+    const { html, selectionLabel, pricing } = renderProposalHtml({ name: 'Aveon' }, {
+      ...base, clientName: 'Flat Fee College', selectionMode: 'BUNDLE',
+    });
+    expect(selectionLabel).toContain('Flat fee / year');
+    expect(pricing.grandTotal).toBe(147500);
+    expect(html).toContain('Year-wise Commercials');
+    expect(html).toContain('Year 3');
+    expect(html).not.toContain('Year 4');
+    expect(html).toContain('Total for 3 Years');
+    expect(html).toContain('4,42,500.00');
+    expect(html).toContain('Currently Waived Off');
+    expect(html).not.toContain('per student per year + GST');
+    expect(html).not.toContain('Total Price Per Student');
   });
 });
 

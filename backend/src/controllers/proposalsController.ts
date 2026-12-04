@@ -3,7 +3,7 @@ import { prisma } from '../config/database';
 import { AppError } from '../middleware/errorHandler';
 import { CATALOG } from '../data/proposalCatalog';
 import { FEATURED_CLIENTS } from '../data/cmsClients';
-import { renderProposalHtml } from '../services/proposalService';
+import { renderProposalHtml, MAX_CONTRACT_YEARS } from '../services/proposalService';
 import { renderCmsFeatureDoc } from '../services/cmsFeatureDoc';
 import { orgBrand } from '../services/orgBrand';
 
@@ -102,6 +102,13 @@ export const proposalsController = {
     }
     if (d.selectionMode !== 'BUNDLE' && !(d.selectedModules || []).length) {
       throw new AppError(400, 'Select at least one module');
+    }
+    if (d.pricingModel === 'PER_YEAR') {
+      if (!(Number(d.annualFee) > 0)) throw new AppError(400, 'Enter the annual fee');
+      const years = Number(d.contractYears);
+      if (!Number.isInteger(years) || years < 1 || years > MAX_CONTRACT_YEARS) {
+        throw new AppError(400, `Number of years must be between 1 and ${MAX_CONTRACT_YEARS}`);
+      }
     }
 
     const brand = await orgBrand(orgId);
