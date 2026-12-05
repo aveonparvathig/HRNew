@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { computePricing, perYearTerms, renderProposalHtml, resolveSelection } from '../proposalService';
 import { CATALOG } from '../../data/proposalCatalog';
+import { FULL_CATALOG, PRODUCTS, productFor } from '../../data/proposalProducts';
 
 describe('resolveSelection', () => {
   it('bundle mode expands to the bundle module list', () => {
@@ -115,6 +116,115 @@ describe('computePricing — flat fee per year model', () => {
     expect(html).toContain('Currently Waived Off');
     expect(html).not.toContain('per student per year + GST');
     expect(html).not.toContain('Total Price Per Student');
+  });
+});
+
+describe('product catalog', () => {
+  const brand = { name: 'Aveon' };
+  const doc = (d: any) => renderProposalHtml(brand, { clientName: 'Test Institution', selectionMode: 'BUNDLE', ...d });
+
+  it('lists the 14 website products, each with bundles made of existing modules', () => {
+    expect(PRODUCTS).toHaveLength(14);
+    expect(new Set(PRODUCTS.map(p => p.code)).size).toBe(14);
+    for (const p of PRODUCTS) {
+      expect(p.bundles.length, p.code).toBeGreaterThan(0);
+      for (const b of p.bundles) {
+        const bundle = FULL_CATALOG.bundles[b];
+        expect(bundle, `${p.code} bundle ${b}`).toBeDefined();
+        expect(bundle.modules.length, b).toBeGreaterThan(0);
+        expect(new Set(bundle.modules).size, `${b} has duplicate modules`).toBe(bundle.modules.length);
+        for (const code of bundle.modules) {
+          expect(FULL_CATALOG.modules[code], `${b} references ${code}`).toBeDefined();
+          expect(p.categories, `${code} outside ${p.code} categories`).toContain(FULL_CATALOG.modules[code].category);
+        }
+        expect(FULL_CATALOG.presentations[b], `${b} presentation`).toBeDefined();
+      }
+      for (const c of p.categories) expect(FULL_CATALOG.categories[c], `${p.code} category ${c}`).toBeDefined();
+    }
+  });
+
+  it('adds to the generated catalog without changing it', () => {
+    for (const key of ['modules', 'bundles', 'categories', 'presentations']) {
+      for (const [code, value] of Object.entries<any>(CATALOG[key])) {
+        expect(FULL_CATALOG[key][code], `${key}.${code}`).toBe(value);
+      }
+    }
+  });
+
+  it('every bundle belongs to exactly one product', () => {
+    for (const code of Object.keys(FULL_CATALOG.bundles)) {
+      expect(PRODUCTS.filter(p => p.bundles.includes(code)).map(p => p.code), code).toHaveLength(1);
+    }
+  });
+
+  it('infers the product of proposals saved before products existed', () => {
+    expect(productFor({}).code).toBe('COLLEGE_ERP');
+    expect(productFor({ selectionMode: 'BUNDLE', bundle: 'CMS_FULL' }).code).toBe('COLLEGE_ERP');
+    expect(productFor({ selectionMode: 'BUNDLE', bundle: 'COE_CLASSIC' }).code).toBe('COE');
+    expect(productFor({ selectionMode: 'BUNDLE', bundle: 'HR_PAYROLL_STANDALONE' }).code).toBe('HRM_PAYROLL');
+    expect(productFor({ selectionMode: 'CUSTOM', bundle: 'COE_FULL' }).code).toBe('COLLEGE_ERP');
+    expect(productFor({ product: 'FEES', bundle: 'CMS_FULL' }).code).toBe('FEES');
+  });
+
+  it('a College ERP proposal with no product renders the same as one that names it', () => {
+    const d = { bundle: 'CMS_FULL', pricePerUnit: 500, minimumStudentCommitment: 1000, gstPercent: 18 };
+    const legacy = doc(d);
+    expect(doc({ ...d, product: 'COLLEGE_ERP' }).html).toBe(legacy.html);
+    expect(legacy.selectionLabel).toBe('Complete CMS ERP');
+    expect(legacy.html).toContain('Annual Subscription – Complete CMS Suite (All Modules)');
+    expect(legacy.html).toContain("present Aveon's Complete CMS ERP");
+    expect(legacy.html).toContain('A single source of truth across 25 modules');
+    expect(legacy.html).toContain('ERP configuration - Per Institution (One-time)');
+    expect(legacy.html).toContain('Total Price Per Student (Rs.)');
+    expect(legacy.html).toContain('₹500.00 per student per year');
+  });
+
+  it('every other product renders its own copy, with no College ERP wording', () => {
+    for (const p of PRODUCTS.filter(x => x.code !== 'COLLEGE_ERP')) {
+      for (const bundle of p.bundles) {
+        const { html } = doc({ product: p.code, bundle, pricePerUnit: 100, minimumStudentCommitment: 10 });
+        for (const stale of ['Complete CMS', 'CMS Suite', 'across 25 modules']) {
+          expect(html, `${bundle} contains "${stale}"`).not.toContain(stale);
+        }
+        expect(html, bundle).toContain(p.labels.subscriptionFull.replace(/&/g, '&amp;'));
+        expect(html, bundle).not.toContain('undefined');
+        expect(html, bundle).not.toContain('null');
+      }
+    }
+  });
+
+  it('new products carry no default rate; the typed rate prices all three models', () => {
+    const b = FULL_CATALOG.bundles.SCHOOL_ERP_FULL;
+    expect(b.bundle_price_per_student).toBeNull();
+    const base = { product: 'SCHOOL_ERP', bundle: 'SCHOOL_ERP_FULL', gstPercent: 18, oneTimeImplementationFee: 0 };
+
+    const perStudent = doc({ ...base, pricingModel: 'PER_STUDENT', pricePerUnit: 200, minimumStudentCommitment: 500 });
+    expect(perStudent.pricing.grandTotal).toBe(118000);
+    expect(perStudent.selectionLabel).toBe('School ERP');
+    expect(perStudent.html).toContain('Annual Subscription – School ERP (All Modules)');
+    expect(perStudent.html).not.toContain('per student per year + GST'); // no catalog rate to quote
+
+    expect(doc({ ...base, pricingModel: 'ONE_TIME', oneTimePrice: 300000 }).pricing.grandTotal).toBe(354000);
+    const flat = doc({ ...base, pricingModel: 'PER_YEAR', annualFee: 100000, contractYears: 2 });
+    expect(flat.pricing.grandTotal).toBe(118000);
+    expect(flat.pricing.contractTotal).toBe(236000);
+  });
+
+  it('HR & Payroll is priced per employee', () => {
+    const { html } = doc({ bundle: 'HR_PAYROLL_STANDALONE', pricePerUnit: 120, minimumStudentCommitment: 50 });
+    expect(html).toContain('Total Price Per Employee (Rs.)');
+    expect(html).toContain('per employee per year');
+  });
+
+  it('a custom selection names the product it was picked from', () => {
+    const codes = FULL_CATALOG.bundles.LIBRARY_FULL.modules.slice(0, 2);
+    const { html, selectionLabel } = doc({
+      product: 'LIBRARY', selectionMode: 'CUSTOM', selectedModules: codes,
+      pricePerUnit: 50, minimumStudentCommitment: 100,
+    });
+    expect(selectionLabel).toBe('Library Management - Custom (2 modules)');
+    expect(html).toContain('Annual Subscription – Library Management (Selected Modules)');
+    expect(html).not.toContain('Weeks to Go-Live');
   });
 });
 

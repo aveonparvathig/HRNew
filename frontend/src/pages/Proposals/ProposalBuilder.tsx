@@ -21,6 +21,7 @@ const MAX_CONTRACT_YEARS = 10;
 const EMPTY = {
   clientName: '', clientAddress: '', toAddress: 'The Principal / The Management',
   preparedBy: '', proposalDate: new Date().toISOString().split('T')[0],
+  product: 'COLLEGE_ERP',
   selectionMode: 'BUNDLE', bundle: 'CMS_FULL', selectedModules: [] as string[],
   addonsCharged: [] as string[],
   pricingModel: 'PER_STUDENT',
@@ -74,8 +75,14 @@ export default function ProposalBuilder() {
         setCatalog(catRes.data);
         if (recordRes) {
           const fd = recordRes.data.formData || {};
+          // Proposals saved before products existed carry none: take it from
+          // the bundle, else College ERP (what they were all written as).
+          const product = fd.product
+            || (fd.selectionMode === 'BUNDLE'
+              && (catRes.data.products || []).find((p: any) => p.bundles.includes(fd.bundle))?.code)
+            || EMPTY.product;
           setForm({
-            ...EMPTY, ...fd,
+            ...EMPTY, ...fd, product,
             sections: { ...ALL_SECTIONS, ...(fd.sections || {}) },
             proposalDate: EMPTY.proposalDate,
           });
@@ -94,9 +101,29 @@ export default function ProposalBuilder() {
       ...f,
       selectionMode: 'BUNDLE',
       bundle: code,
-      pricePerUnit: f.pricePerUnit || String(b.price),
+      pricePerUnit: f.pricePerUnit || (b.price ? String(b.price) : ''),
       oneTimeImplementationFee: f.oneTimeImplementationFee || String(b.oneTimeFee),
       waiveOneTimeFee: f.oneTimeImplementationFee ? f.waiveOneTimeFee : b.waiveDefault,
+    }));
+  };
+
+  // Switching product starts the selection again: its first bundle, that
+  // bundle's default rate (blank where the catalog has none) and no modules.
+  const pickProduct = (code: string) => {
+    const p = (catalog.products || []).find((x: any) => x.code === code);
+    if (!p || code === form.product) return;
+    const b = catalog.bundles[p.bundles[0]];
+    setModSearch('');
+    setForm((f: any) => ({
+      ...f,
+      product: code,
+      selectionMode: 'BUNDLE',
+      bundle: b.code,
+      selectedModules: [],
+      addonsCharged: [],
+      pricePerUnit: b.price ? String(b.price) : '',
+      oneTimeImplementationFee: b.oneTimeFee ? String(b.oneTimeFee) : '',
+      waiveOneTimeFee: b.waiveDefault,
     }));
   };
 
@@ -209,12 +236,19 @@ export default function ProposalBuilder() {
   const isOneTime = form.pricingModel === 'ONE_TIME';
   const isPerYear = form.pricingModel === 'PER_YEAR';
   const isPerStudent = !isOneTime && !isPerYear;
+  const products: any[] = catalog.products || [];
+  const product = products.find(p => p.code === form.product) || products[0];
+  const unit = String(product?.unit || 'Student').toLowerCase();
+  const productBundles = Object.values<any>(catalog.bundles)
+    .filter(b => !product || product.bundles.includes(b.code));
+  const productCategories = Object.entries(catalog.categories)
+    .filter(([code]) => !product || product.categories.includes(code));
 
   return (
     <>
       <PageHeader
         title={revising ? `Revise proposal — ${form.clientName}` : 'Proposal builder'}
-        subtitle="Pick a bundle or custom modules, set the commercials — the A4 document previews live."
+        subtitle="Pick a product, then a bundle or custom modules, and set the commercials — the A4 document previews live."
         actions={
           <>
             <Button icon="browser" aria-pressed={showPreview}
@@ -267,6 +301,20 @@ export default function ProposalBuilder() {
         {/* Selection */}
         <div className="card card-pad mb-24">
           <div className="form-section-title"><span className="step-dot">2</span> What are you proposing?</div>
+          <div className="mp-category">
+            <div className="mp-category-title">Product</div>
+            <div className="chip-row" role="group" aria-label="Product">
+              {products.map(p => (
+                <button key={p.code} type="button"
+                  className={`chip ${p.code === form.product ? 'active' : ''}`}
+                  aria-pressed={p.code === form.product} title={p.tagline}
+                  onClick={() => pickProduct(p.code)}>
+                  {p.icon} {p.name}
+                </button>
+              ))}
+            </div>
+            {product && <p className="text-sm-muted">{product.tagline}</p>}
+          </div>
           <div className="segmented mp-segmented" role="group" aria-label="Selection mode">
             <button type="button" className={form.selectionMode === 'BUNDLE' ? 'active' : ''} aria-pressed={form.selectionMode === 'BUNDLE'}
               onClick={() => set('selectionMode', 'BUNDLE')}>Bundle</button>
@@ -276,7 +324,7 @@ export default function ProposalBuilder() {
 
           {form.selectionMode === 'BUNDLE' ? (
             <div className="module-grid">
-              {Object.values<any>(catalog.bundles).map(b => {
+              {productBundles.map(b => {
                 const picked = form.bundle === b.code;
                 return (
                   <button key={b.code} type="button" aria-pressed={picked}
@@ -292,11 +340,19 @@ export default function ProposalBuilder() {
                     </div>
                     <p className="mp-bundle-tagline">{b.tagline}</p>
                     <div className="mp-bundle-price">
-                      <strong className="num">{formatINR(b.price)}</strong>
-                      <span className="text-muted"> / student · <span className="num">{b.modules.length}</span> modules</span>
-                      <div className="mp-cell-sub">
-                        standalone value <span className="num">{formatINR(b.standaloneTotal)}</span>
-                      </div>
+                      {b.price ? (
+                        <>
+                          <strong className="num">{formatINR(b.price)}</strong>
+                          <span className="text-muted"> / {unit} · <span className="num">{b.modules.length}</span> modules</span>
+                        </>
+                      ) : (
+                        <span className="text-muted"><span className="num">{b.modules.length}</span> modules · enter the rate below</span>
+                      )}
+                      {b.standaloneTotal ? (
+                        <div className="mp-cell-sub">
+                          standalone value <span className="num">{formatINR(b.standaloneTotal)}</span>
+                        </div>
+                      ) : null}
                     </div>
                   </button>
                 );
@@ -312,11 +368,11 @@ export default function ProposalBuilder() {
                 </div>
                 {suggestedCustomPrice > 0 && (
                   <span className="text-sm-muted">
-                    Suggested rate: <span className="num">{formatINR(suggestedCustomPrice)}</span> / student (sum of module rates)
+                    Suggested rate: <span className="num">{formatINR(suggestedCustomPrice)}</span> / {unit} (sum of module rates)
                   </span>
                 )}
               </div>
-              {Object.entries(catalog.categories).map(([catCode, catLabel]: any) => {
+              {productCategories.map(([catCode, catLabel]: any) => {
                 const mods = (modulesByCategory[catCode] || []).filter((m: any) =>
                   !modSearch || m.name.toLowerCase().includes(modSearch.toLowerCase()));
                 if (!mods.length) return null;
@@ -340,7 +396,7 @@ export default function ProposalBuilder() {
                         <button key={m.code} type="button"
                           className={`chip ${form.selectedModules.includes(m.code) ? 'active' : ''}`}
                           aria-pressed={form.selectedModules.includes(m.code)}
-                          title={`${m.shortDesc} · ${formatINR(m.price)}/student`}
+                          title={m.price ? `${m.shortDesc} · ${formatINR(m.price)}/${unit}` : m.shortDesc}
                           onClick={() => toggleModule(m.code)}>
                           {m.icon} {m.name}
                           {m.category === 'ADDON'
@@ -379,7 +435,7 @@ export default function ProposalBuilder() {
           <div className="form-section-title"><span className="step-dot">3</span> Commercials</div>
           <div className="segmented mp-segmented" role="group" aria-label="Pricing model">
             <button type="button" className={isPerStudent ? 'active' : ''} aria-pressed={isPerStudent}
-              onClick={() => set('pricingModel', 'PER_STUDENT')}>Per student / year</button>
+              onClick={() => set('pricingModel', 'PER_STUDENT')}>Per {unit} / year</button>
             <button type="button" className={isOneTime ? 'active' : ''} aria-pressed={isOneTime}
               onClick={() => set('pricingModel', 'ONE_TIME')}>One-time + AMC</button>
             <button type="button" className={isPerYear ? 'active' : ''} aria-pressed={isPerYear}
@@ -407,14 +463,14 @@ export default function ProposalBuilder() {
             ) : isPerStudent ? (
               <>
                 <div className="field">
-                  <label htmlFor="pb-rate">Rate per student / year *</label>
+                  <label htmlFor="pb-rate">Rate per {unit} / year *</label>
                   <div className="input-unit"><span className="unit">₹</span>
                     <input id="pb-rate" className="input" type="number" min={0} step="0.01" required
                       value={form.pricePerUnit} onChange={e => set('pricePerUnit', e.target.value)} />
                   </div>
                 </div>
                 <div className="field">
-                  <label htmlFor="pb-min-students">Minimum student commitment *</label>
+                  <label htmlFor="pb-min-students">Minimum {unit} commitment *</label>
                   <input id="pb-min-students" className="input" type="number" min={0} required
                     value={form.minimumStudentCommitment}
                     onChange={e => set('minimumStudentCommitment', e.target.value)} />

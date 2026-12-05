@@ -1,4 +1,4 @@
-import { CATALOG } from '../data/proposalCatalog';
+import { FULL_CATALOG as CATALOG, productFor, DEFAULT_PRODUCT } from '../data/proposalProducts';
 import { COMPANY_PROFILE } from '../data/companyProfile';
 import { FEATURED_CLIENTS } from '../data/cmsClients';
 
@@ -55,8 +55,9 @@ export function computePricing(d: any, modules: any[] = []): any {
   const gstPct = Number(d.gstPercent || 0);
   const implFee = Number(d.oneTimeImplementationFee || 0);
   const waive = Boolean(d.waiveOneTimeFee);
+  const product = productFor(d);
   const implLine = {
-    label: 'Server setup, installation, implementation, data migration, data cleansing & ERP configuration - Per Institution (One-time)',
+    label: product.labels.implementationFee,
     amount: waive ? 0 : implFee,
     originalAmount: implFee,
     waived: waive,
@@ -147,7 +148,7 @@ export function computePricing(d: any, modules: any[] = []): any {
   };
 }
 
-export function buildPresentation(bundleCode: string | null, modules: any[], clientName: string) {
+export function buildPresentation(bundleCode: string | null, modules: any[], clientName: string, product = productFor({})) {
   // Catalog copy is trusted HTML; only the user-supplied client name is escaped.
   const safeClient = esc(clientName);
   if (bundleCode && CATALOG.bundles[bundleCode]) {
@@ -165,18 +166,24 @@ export function buildPresentation(bundleCode: string | null, modules: any[], cli
       pres,
     };
   }
+  // Custom selection: College ERP keeps the original "Custom Stack" cover;
+  // every other product is named on it.
   const pres = CATALOG.customPresentation;
+  const isDefault = product.code === DEFAULT_PRODUCT;
   return {
     hero: {
-      color: '#1565C0',
-      gradientEnd: '#E65100',
-      kicker: pres.kicker,
-      title: String(pres.title_template).replace('{client}', safeClient),
-      subtitle: pres.subtitle,
+      color: product.color,
+      gradientEnd: product.gradientEnd,
+      kicker: isDefault ? pres.kicker : `${esc(product.name)} - Selected Modules`,
+      title: isDefault
+        ? String(pres.title_template).replace('{client}', safeClient)
+        : `<em>${esc(product.name)}</em> for ${safeClient}`,
+      subtitle: isDefault ? pres.subtitle
+        : `A selected set of ${esc(product.name)} modules - picked to match your institution's specific workflow needs.`,
     },
     stats: [
       { value: String(modules.length), label: 'Modules Selected' },
-      { value: '5-6', label: 'Weeks to Go-Live' },
+      ...(product.weeks ? [{ value: product.weeks, label: 'Weeks to Go-Live' }] : []),
       { value: 'Tailored', label: 'Per Institution' },
     ],
     pres,
@@ -197,8 +204,12 @@ export function renderProposalHtml(brand: any, d: any): { html: string; pricing:
   const orgName = brand.name || 'Organization';
   const bundleCode = d.selectionMode === 'BUNDLE' ? (d.bundle || null) : null;
   const modules = resolveSelection(d.selectionMode, bundleCode, d.selectedModules || []);
-  const pricing = computePricing({ ...d, bundle: bundleCode }, modules);
-  const { hero, stats, pres } = buildPresentation(bundleCode, modules, d.clientName);
+  const product = productFor(d);
+  const N = product.narrative;
+  const unit = product.unit;
+  const whyNow = N.whyNow || CATALOG.whyNow;
+  const pricing = computePricing({ ...d, bundle: bundleCode, product: product.code }, modules);
+  const { hero, stats, pres } = buildPresentation(bundleCode, modules, d.clientName, product);
   const bundle = bundleCode ? CATALOG.bundles[bundleCode] : null;
 
   const execParagraphs = (pres.executive_paragraphs || [])
@@ -207,7 +218,9 @@ export function renderProposalHtml(brand: any, d: any): { html: string; pricing:
     : pricing.model === 'PER_YEAR' ? perYearTerms(pricing.contractYears)
     : CATALOG.defaultTerms;
 
-  let selectionLabel = bundle ? bundle.name : `Custom (${modules.length} modules)`;
+  let selectionLabel = bundle ? bundle.name
+    : product.code === DEFAULT_PRODUCT ? `Custom (${modules.length} modules)`
+    : `${product.name} - Custom (${modules.length} modules)`;
   if (pricing.model === 'ONE_TIME') selectionLabel += ' · One-time + AMC';
   if (pricing.model === 'PER_YEAR') selectionLabel += ' · Flat fee / year';
 
@@ -232,12 +245,10 @@ export function renderProposalHtml(brand: any, d: any): { html: string; pricing:
         ].join('')
       : (() => {
           // Full bundle = the whole suite; a custom pick is a selected subset.
-          const annualLabel = bundle
-            ? 'Annual Subscription – Complete CMS Suite (All Modules)'
-            : 'Annual Subscription – CMS Suite (Selected Modules)';
-          const rows = [priceRow(1, annualLabel, money2(pricing.annual.perUnit))];
+          const annualLabel = bundle ? product.labels.subscriptionFull : product.labels.subscriptionCustom;
+          const rows = [priceRow(1, esc(annualLabel), money2(pricing.annual.perUnit))];
           (pricing.chargedAddons || []).forEach((a: any) => rows.push(
-            priceRow(rows.length + 1, `${esc(a.name)} (Add-on) – Per Student / Per Year`, money2(a.rate))));
+            priceRow(rows.length + 1, `${esc(a.name)} (Add-on) – Per ${unit} / Per Year`, money2(a.rate))));
           rows.push(priceRow(rows.length + 1, esc(pricing.implementation.label), implAmount));
           return rows.join('');
         })();
@@ -308,7 +319,6 @@ export function renderProposalHtml(brand: any, d: any): { html: string; pricing:
   table.price th { background: ${c}; color: #fff; text-align: left; font-size: 13px; }
   table.price .amt { text-align: right; white-space: nowrap; font-weight: 700; width: 180px; }
   table.price .total td { background: #f1f5ff; font-size: 15px; font-weight: 700; }
-  /* Year-wise table (flat fee per year) */
   .strike { text-decoration: line-through; color: #9ca3af; font-weight: 400; }
   .waived { color: #059669; font-weight: 700; }
   .bonus { color: #b45309; font-size: 12px; margin-top: 4px; }
@@ -428,7 +438,7 @@ export function renderProposalHtml(brand: any, d: any): { html: string; pricing:
     </div>
   </div>
 
-  <p style="margin-top:24px;color:#374151;">${esc(CATALOG.salutation)}</p>
+  <p style="margin-top:24px;color:#374151;">${esc(N.salutation || CATALOG.salutation)}</p>
 
   ${sec(esc(pres.executive_title || 'Executive Summary'))}
   ${execParagraphs.map((p: string) => `<p style="margin-bottom:12px;color:#374151;">${p}</p>`).join('')}
@@ -489,7 +499,7 @@ export function renderProposalHtml(brand: any, d: any): { html: string; pricing:
   ${S.pillars ? `
   ${sec('Five Pillars of the Platform')}
   <div class="grid2">
-    ${(CATALOG.fivePillars || []).map((p: any) => `
+    ${(N.fivePillars || CATALOG.fivePillars || []).map((p: any) => `
       <div class="pill"><div class="num">✓</div>
         <div><h4>${esc(p.title)}</h4><p>${esc(p.desc || p.description || '')}</p></div>
       </div>`).join('')}
@@ -498,7 +508,7 @@ export function renderProposalHtml(brand: any, d: any): { html: string; pricing:
   ${S.benefits ? `
   ${sec('Key Benefits')}
   <div class="grid2">
-    ${(CATALOG.benefits || []).map((b: any) => `
+    ${(N.benefits || CATALOG.benefits || []).map((b: any) => `
       <div class="pill"><div class="num">✓</div>
         <div><h4>${esc(b.title)}</h4>
           <ul style="padding-left:16px;font-size:12.5px;color:#4b5563;margin-top:4px;">
@@ -510,7 +520,7 @@ export function renderProposalHtml(brand: any, d: any): { html: string; pricing:
 
   ${sec('Commercial Proposal')}
   <table class="price">
-    <tr><th style="width:58px;text-align:center;">S. No.</th><th>Description</th><th style="text-align:right;">${pricing.model === 'PER_YEAR' ? 'Price (Rs.)' : 'Total Price Per Student (Rs.)'}</th></tr>
+    <tr><th style="width:58px;text-align:center;">S. No.</th><th>Description</th><th style="text-align:right;">${pricing.model === 'PER_YEAR' ? 'Price (Rs.)' : `Total Price Per ${unit} (Rs.)`}</th></tr>
     ${pricingRows}
     ${pricing.model === 'ONE_TIME' ? `
       <tr><td></td><td>Subtotal</td><td class="amt">${money2(pricing.subtotal)}</td></tr>
@@ -519,12 +529,12 @@ export function renderProposalHtml(brand: any, d: any): { html: string; pricing:
       <tr><td></td><td>${esc(pricing.amc.label)}${pricing.amc.percent ? `<div class="note">${pricing.amc.percent}% of license fee</div>` : ''}</td>
         <td class="amt">${money2(pricing.amc.amount)} <div class="note">+ GST = ${money2(pricing.amc.totalWithGst)}</div></td></tr>` : ''}
   </table>
-  ${bundle && pricing.model !== 'PER_YEAR' ? `<p class="note" style="margin-top:8px;">₹${money2(bundle.bundle_price_per_student || 0)} per student per year + GST ${pricing.gstPercent}%.</p>` : ''}
+  ${bundle && bundle.bundle_price_per_student && pricing.model !== 'PER_YEAR' ? `<p class="note" style="margin-top:8px;">₹${money2(bundle.bundle_price_per_student)} per ${unit.toLowerCase()} per year + GST ${pricing.gstPercent}%.</p>` : ''}
 
   ${S.implementation ? `
   ${sec('Implementation & Support')}
   <div class="grid2">
-    ${(CATALOG.implementationComponents || []).map((x: any) => `
+    ${(N.implementationComponents || CATALOG.implementationComponents || []).map((x: any) => `
       <div class="pill"><div class="num">✓</div>
         <div><h4>${esc(x.title)}</h4><p>${esc(x.desc || x.description || '')}</p></div>
       </div>`).join('')}
@@ -553,24 +563,24 @@ export function renderProposalHtml(brand: any, d: any): { html: string; pricing:
       </div>`).join('')}
   </div>` : ''}
 
-  ${S.whyNow && CATALOG.whyNow ? `
+  ${S.whyNow && whyNow ? `
   ${sec('Why Now')}
   <div class="grid2">
-    <div class="pill"><div class="ic">⚠️</div><div><h4>The Challenge</h4><p>${esc(CATALOG.whyNow.challenge || '')}</p></div></div>
-    <div class="pill"><div class="ic">🚀</div><div><h4>The Opportunity</h4><p>${esc(CATALOG.whyNow.opportunity || '')}</p></div></div>
+    <div class="pill"><div class="ic">⚠️</div><div><h4>The Challenge</h4><p>${esc(whyNow.challenge || '')}</p></div></div>
+    <div class="pill"><div class="ic">🚀</div><div><h4>The Opportunity</h4><p>${esc(whyNow.opportunity || '')}</p></div></div>
   </div>
-  <p style="color:#374151;margin-top:6px;font-weight:600;">${esc(CATALOG.whyNow.bottom_line || '')}</p>` : ''}
+  <p style="color:#374151;margin-top:6px;font-weight:600;">${esc(whyNow.bottom_line || '')}</p>` : ''}
 
   ${S.transformation ? `
   ${sec('The Transformation')}
   <table class="ba">
     <tr><th>Before</th><th>After ${esc(orgName)}</th></tr>
-    ${(CATALOG.beforeAfter || []).map((row: any) => `<tr><td>${esc(row[0])}</td><td>${esc(row[1])}</td></tr>`).join('')}
+    ${(N.beforeAfter || CATALOG.beforeAfter || []).map((row: any) => `<tr><td>${esc(row[0])}</td><td>${esc(row[1])}</td></tr>`).join('')}
   </table>` : ''}
 
   ${S.nextSteps ? `
   ${sec('Next Steps')}
-  ${(CATALOG.nextSteps || []).map((s: any, i: number) => `
+  ${(N.nextSteps || CATALOG.nextSteps || []).map((s: any, i: number) => `
     <div class="phase"><div class="n">${i + 1}</div>
       <div><h4>${esc(s.title)}</h4><p>${esc(s.desc || s.description || '')}</p></div>
     </div>`).join('')}` : ''}
