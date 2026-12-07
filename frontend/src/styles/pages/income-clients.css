@@ -68,8 +68,9 @@
 .ic-line-bottom { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto minmax(0, 1.1fr); gap: 8px; align-items: center; }
 .ic-line-amount { font-size: 12.5px; text-align: right; color: var(--text-3); }
 .ic-line-amount strong { color: var(--text); }
+.ic-line-top.is-service { grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr) auto; }
 @media (max-width: 560px) {
-  .ic-line-top, .ic-line-bottom { grid-template-columns: minmax(0, 1fr); }
+  .ic-line-top, .ic-line-top.is-service, .ic-line-bottom { grid-template-columns: minmax(0, 1fr); }
   .ic-line-amount { text-align: left; }
 }
 

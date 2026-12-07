@@ -1,7 +1,7 @@
 import { Response } from 'express';
 import { prisma } from '../config/database';
 import { AppError } from '../middleware/errorHandler';
-import { CATALOG } from '../data/proposalCatalog';
+import { FULL_CATALOG as CATALOG, PRODUCTS, getProduct } from '../data/proposalProducts';
 import { FEATURED_CLIENTS } from '../data/cmsClients';
 import { renderProposalHtml, MAX_CONTRACT_YEARS } from '../services/proposalService';
 import { renderCmsFeatureDoc } from '../services/cmsFeatureDoc';
@@ -47,8 +47,12 @@ export const proposalsController = {
     }
     const org = await prisma.organization.findUnique({ where: { id: req.user?.organizationId }, select: { clientLogos: true } });
     const customLogos = (Array.isArray(org?.clientLogos) ? org!.clientLogos : []) as { name: string; logoUri: string }[];
+    const products = PRODUCTS.map(p => ({
+      code: p.code, name: p.name, tagline: p.tagline, icon: p.icon, color: p.color,
+      unit: p.unit, bundles: p.bundles, categories: p.categories,
+    }));
     res.json({
-      modules, bundles, categories: CATALOG.categories,
+      products, modules, bundles, categories: CATALOG.categories,
       clients: [...FEATURED_CLIENTS.map(c => c.name), ...customLogos.map(c => c.name)],
       customLogos,
     });
@@ -102,6 +106,18 @@ export const proposalsController = {
     }
     if (d.selectionMode !== 'BUNDLE' && !(d.selectedModules || []).length) {
       throw new AppError(400, 'Select at least one module');
+    }
+    // A proposal is for one product: its bundle or modules must belong to it.
+    if (d.product !== undefined) {
+      const product = getProduct(d.product);
+      if (!product) throw new AppError(400, 'Pick a product');
+      if (d.selectionMode === 'BUNDLE') {
+        if (!product.bundles.includes(d.bundle)) throw new AppError(400, `Pick a ${product.name} bundle`);
+      } else {
+        const stray = (d.selectedModules || []).some((c: string) =>
+          !product.categories.includes(CATALOG.modules[c]?.category));
+        if (stray) throw new AppError(400, `Select only ${product.name} modules`);
+      }
     }
     if (d.pricingModel === 'PER_YEAR') {
       if (!(Number(d.annualFee) > 0)) throw new AppError(400, 'Enter the annual fee');
