@@ -9,6 +9,7 @@ import { downloadHtmlAsPdf } from '../utils/htmlToPdf';
 import { fiscalYearOf } from '../utils/fiscalYear';
 import {
   type DraftLine, periodLines, lineAmounts, draftTotals, advanceFor, previousPendingFor,
+  SERVICE_PRESETS, OTHER_SERVICE, serviceOf, serviceText, serviceLine,
 } from '../utils/proformaLines';
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
@@ -83,10 +84,15 @@ export default function ProformaFormModal({ open, onClose, client, preselect = [
     if (!pendingEdited) setPending(String(previousPendingFor(billings, next) || ''));
   };
 
-  const addExtra = () => setLines(ls => [...ls, {
-    key: `extra-${++extraSeq}`, billingId: null, description: 'One-time implementation charges',
-    detail: '', qty: '1', rate: '', gst: true,
-  }]);
+  const addExtra = () => setLines(ls => [...ls, serviceLine(`extra-${++extraSeq}`)]);
+
+  // Picking a preset fills the description; "Other" clears it for the user's own words
+  const pickService = (l: DraftLine, service: string) => {
+    update(l.key, { description: serviceText(service) });
+    if (service === OTHER_SERVICE) {
+      requestAnimationFrame(() => document.getElementById(`proforma-desc-${l.key}`)?.focus());
+    }
+  };
 
   const chosen = lines.filter(l => (l.billingId ? ticked.has(l.billingId) : true));
   const supplierState = settings?.supplier?.taxState || '';
@@ -96,9 +102,14 @@ export default function ProformaFormModal({ open, onClose, client, preselect = [
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!client) return;
-    if (!chosen.length) { setError('Tick at least one period or add a line'); return; }
+    if (!chosen.length) { setError('Tick at least one period or add a service'); return; }
     const bad = chosen.find(l => !(Number(l.qty) > 0) || !(Number(l.rate) > 0) || !l.description.trim());
-    if (bad) { setError(`Enter a description, quantity and rate for "${bad.detail || bad.description || 'each line'}"`); return; }
+    if (bad) {
+      setError(bad.billingId
+        ? `Enter a description, quantity and rate for "${bad.detail || bad.description || 'each line'}"`
+        : `Enter a description and amount for ${bad.description.trim() ? `"${bad.description.trim()}"` : 'each service'}`);
+      return;
+    }
     if (t.advance > t.totalDue) { setError('The received amount cannot be more than the total due'); return; }
     setSaving(true);
     setError('');
@@ -163,6 +174,43 @@ export default function ProformaFormModal({ open, onClose, client, preselect = [
     );
   };
 
+  // One service line: service picker / description, then one amount (qty is 1) + GST
+  const serviceEditor = (l: DraftLine) => {
+    const a = lineAmounts(l);
+    return (
+      <div key={l.key} className="ic-line">
+        <div className="ic-line-top is-service">
+          <select className="select" aria-label="Service" value={serviceOf(l.description)}
+            onChange={e => pickService(l, e.target.value)}>
+            {SERVICE_PRESETS.map(p => <option key={p.value} value={p.value}>{p.label}</option>)}
+            <option value={OTHER_SERVICE}>Other (type your own)</option>
+          </select>
+          <input id={`proforma-desc-${l.key}`} className="input" placeholder="Describe the service in your own words"
+            aria-label="Description" maxLength={300} value={l.description}
+            onChange={e => update(l.key, { description: e.target.value })} />
+          <Button variant="ghost" size="sm"
+            onClick={() => setLines(ls => ls.filter(x => x.key !== l.key))}>Remove</Button>
+        </div>
+        <div className="ic-line-bottom">
+          <input className="input" placeholder="Second line (optional)" aria-label="Second line" maxLength={300}
+            value={l.detail} onChange={e => update(l.key, { detail: e.target.value })} />
+          <div className="input-unit">
+            <span className="unit">₹</span>
+            <input className="input" type="number" min={0.01} step="0.01" placeholder="Amount" aria-label="Amount"
+              value={l.rate} onChange={e => update(l.key, { rate: e.target.value })} />
+          </div>
+          <label className="checkbox-field ic-nowrap">
+            <input type="checkbox" checked={l.gst} onChange={e => update(l.key, { gst: e.target.checked })} />
+            GST 18%
+          </label>
+          <span className="ic-line-amount num">
+            {formatINR(a.taxable)}{l.gst ? ` + ${formatINR(a.gst)}` : ''} = <strong>{formatINR(a.total)}</strong>
+          </span>
+        </div>
+      </div>
+    );
+  };
+
   const extras = lines.filter(l => !l.billingId);
 
   return (
@@ -200,9 +248,9 @@ export default function ProformaFormModal({ open, onClose, client, preselect = [
           </div>
 
           <div className="field mb-16">
-            <label>Billing periods — tick one or more</label>
+            <label>Billing periods and services</label>
             <div className="ic-periods">
-              {billings.length === 0 && <p className="text-muted">This client has no billing periods yet — add a line.</p>}
+              {billings.length === 0 && <p className="text-muted">This client has no billing periods yet — add a service.</p>}
               {billings.map(b => {
                 const on = ticked.has(b.id);
                 return (
@@ -221,13 +269,13 @@ export default function ProformaFormModal({ open, onClose, client, preselect = [
               })}
               {extras.length > 0 && (
                 <div className="ic-period">
-                  <span className="ic-strong">Extra lines</span>
-                  {extras.map(l => lineEditor(l, true))}
+                  <span className="ic-strong">Services</span>
+                  {extras.map(serviceEditor)}
                 </div>
               )}
             </div>
             <div className="ic-mt-8">
-              <Button size="sm" icon="plus" onClick={addExtra}>Add line</Button>
+              <Button size="sm" icon="plus" onClick={addExtra}>Add service</Button>
             </div>
           </div>
 

@@ -47,6 +47,27 @@ export function periodLines(b: {
   return lines;
 }
 
+// Services billed as one amount (qty 1). "Other" is any description that
+// isn't a preset's text, so the picker's value is derived from the line.
+export const SERVICE_PRESETS = [
+  { value: 'SUPPORT', label: 'Support', text: 'Support charges' },
+  { value: 'DATA_MIGRATION', label: 'Data Migration', text: 'Data migration charges' },
+  { value: 'IMPLEMENTATION', label: 'Implementation', text: 'One-time implementation charges' },
+  { value: 'TRAINING', label: 'Training', text: 'Training charges' },
+] as const;
+export const OTHER_SERVICE = 'OTHER';
+
+export const serviceOf = (description: string): string =>
+  SERVICE_PRESETS.find(p => p.text === description.trim())?.value ?? OTHER_SERVICE;
+
+export const serviceText = (service: string): string =>
+  SERVICE_PRESETS.find(p => p.value === service)?.text ?? '';
+
+// A service line: the amount is kept in `rate`, with the quantity fixed at 1
+export const serviceLine = (key: string, service: string = 'SUPPORT'): DraftLine => ({
+  key, billingId: null, description: serviceText(service), detail: '', qty: '1', rate: '', gst: true,
+});
+
 export function lineAmounts(l: Pick<DraftLine, 'qty' | 'rate' | 'gst'>) {
   const taxable = round2((Number(l.qty) || 0) * (Number(l.rate) || 0));
   const gst = l.gst ? round2(taxable * GST_RATE / 100) : 0;

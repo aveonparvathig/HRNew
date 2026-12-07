@@ -1,5 +1,8 @@
 import { describe, it, expect } from 'vitest';
-import { periodLines, lineAmounts, draftTotals, advanceFor, previousPendingFor, periodDetail } from '../proformaLines';
+import {
+  periodLines, lineAmounts, draftTotals, advanceFor, previousPendingFor, periodDetail,
+  SERVICE_PRESETS, OTHER_SERVICE, serviceOf, serviceLine,
+} from '../proformaLines';
 
 const row2526 = {
   id: 'b1', academicYear: '2025-2026', periodLabel: '2025-2026',
@@ -49,6 +52,32 @@ describe('draftTotals', () => {
 
   it('uses IGST for another state', () => {
     expect(draftTotals([{ qty: '1', rate: '100', gst: true }], false)).toMatchObject({ cgst: 0, sgst: 0, igst: 18 });
+  });
+});
+
+describe('service lines', () => {
+  it('starts as Support, qty 1, with GST', () => {
+    expect(serviceLine('k')).toEqual({
+      key: 'k', billingId: null, description: 'Support charges', detail: '', qty: '1', rate: '', gst: true,
+    });
+    expect(serviceLine('k', 'DATA_MIGRATION').description).toBe('Data migration charges');
+    expect(serviceLine('k', OTHER_SERVICE).description).toBe('');
+  });
+
+  it('reads the service back from the description; own words are Other', () => {
+    for (const p of SERVICE_PRESETS) expect(serviceOf(p.text)).toBe(p.value);
+    expect(serviceOf(' Training charges ')).toBe('TRAINING');
+    expect(serviceOf('Support charges for 2026-27')).toBe(OTHER_SERVICE);
+    expect(serviceOf('')).toBe(OTHER_SERVICE);
+  });
+
+  it('adds 18% GST on the amount', () => {
+    expect(lineAmounts({ ...serviceLine('k'), rate: '50000' })).toEqual({ taxable: 50000, gst: 9000, total: 59000 });
+    const t = draftTotals([
+      { ...serviceLine('a'), rate: '50000' },
+      { ...serviceLine('b', 'DATA_MIGRATION'), rate: '25000' },
+    ], true);
+    expect(t).toMatchObject({ subtotal: 75000, gst: 13500, cgst: 6750, sgst: 6750, igst: 0, total: 88500 });
   });
 });
 
