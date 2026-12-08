@@ -285,12 +285,14 @@ export async function leaveLopForPeriod(organizationId: string, personId: string
 
 // Idempotently reconcile a DRAFT run's entries so each employee's leaveLopDays
 // equals their approved-unpaid leave that period, adjusting the effective
-// lopDays by the delta (lopDays = manual + leave-derived).
-export async function reconcileDraftPeriod(organizationId: string, period: string) {
+// lopDays by the delta (lopDays = manual + leave-derived). Only the given
+// employees are touched: on anyone else's payslip the LOP may have been typed
+// or imported with the leave already in it.
+export async function reconcileDraftPeriod(organizationId: string, period: string, personIds: string[]) {
   const run = await prisma.payrollRun.findFirst({ where: { organizationId, period, status: 'DRAFT' } });
   if (!run) return;
   const entries = await prisma.payslipEntry.findMany({
-    where: { organizationId, runId: run.id },
+    where: { organizationId, runId: run.id, personId: { in: personIds } },
     select: { id: true, personId: true, lopDays: true, leaveLopDays: true },
   });
   for (const e of entries) {
@@ -302,14 +304,14 @@ export async function reconcileDraftPeriod(organizationId: string, period: strin
 }
 
 // Push an approved/cancelled unpaid-leave change into payroll for each affected
-// period: a draft run reconciles whole; a finalized run takes a retro arrear.
+// period: a draft run reconciles that employee; a finalized run takes a retro arrear.
 async function applyLeaveLop(req: any, organizationId: string, personId: string, perPeriod: Record<string, number>, sign: 1 | -1) {
   for (const [period, days] of Object.entries(perPeriod)) {
     if (!days) continue;
     const run = await prisma.payrollRun.findFirst({ where: { organizationId, period } });
     if (!run) continue; // no run yet — picked up by reconcile when the run is made
     if (run.status === 'DRAFT') {
-      await reconcileDraftPeriod(organizationId, period);
+      await reconcileDraftPeriod(organizationId, period, [personId]);
     } else {
       const entry = await prisma.payslipEntry.findFirst({ where: { organizationId, runId: run.id, personId } });
       if (!entry) continue;

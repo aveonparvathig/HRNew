@@ -23,6 +23,7 @@ import { esc as escHtml, monthLabel, reportShell } from '../services/payroll/rep
 import { runStage, nextRunDefaults, daysInPeriod, joinsAfter, cutoffDate } from '../services/payroll/payoutCalc';
 import { prePayrollChecksFor, setRunClaimStatus, claimsOfEntry } from '../services/payroll/payout';
 import { attachOpenArrears } from '../services/payroll/arrears';
+import { reconcileDraftPeriod } from '../services/leave/leaveService';
 import { startReleaseMails } from '../services/notifications';
 import { stampEntry, stampRun } from '../services/positions';
 
@@ -214,6 +215,8 @@ async function createRunFor(req: any, organizationId: string, period: string, to
   await saveTaxWorkings(ctx.tax, organizationId, run.id);
   await saveRecurringLines(ctx, organizationId, run.id);
   await attachOpenArrears(organizationId, run.id);
+  // Unpaid leave approved before this run existed
+  await reconcileDraftPeriod(organizationId, period, employees.map(e => e.id));
   await logPayrollAudit(req, [{
     action: 'RUN_CREATED', runId: run.id, period,
     newValue: `${employees.length} employees, ${totalWorkingDays} working days${automatic ? ' (opened automatically)' : ''}`,
@@ -308,6 +311,8 @@ export const payrollController = {
     const stillCovered = new Set<string>(sorted.filter((e: any) => coveredEarlier(ctx, e.personId)).map((e: any) => e.personId));
     res.json({
       ...run,
+      // Kept on each entry, not the run: what most of them have
+      totalWorkingDays: standardWorkingDays(run.entries) || daysInPeriod(run.period),
       financialYear: financialYearOf(run.period).label,
       tdsAuto: Boolean(ctx.tax),
       stage: runStage(run, run.entries),
@@ -465,6 +470,8 @@ export const payrollController = {
     await saveTaxWorkings(ctx.tax, orgId, run.id);
     await saveRecurringLines(ctx, orgId, run.id);
     await attachOpenArrears(orgId, run.id);
+    // Only the payslips just added: the others already carry their LOP
+    if (missing.length) await reconcileDraftPeriod(orgId, run.period, missing.map(e => e.id));
     await logPayrollAudit(req, [{
       action: 'RUN_RECALCULATED', runId: run.id, period: run.period,
       newValue: `${run.entries.length} entries${missing.length ? `, ${missing.length} added` : ''}`,
