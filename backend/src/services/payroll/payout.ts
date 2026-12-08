@@ -2,7 +2,7 @@
 // checks for a run, and expense claims paid with a month's salary.
 import { prisma } from '../../config/database';
 import { hasValidPan } from './taxCalc';
-import { prePayrollChecks, PayrollCheck } from './payoutCalc';
+import { prePayrollChecks, joinsAfter, PayrollCheck } from './payoutCalc';
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
@@ -22,16 +22,18 @@ export async function prePayrollChecksFor(organizationId: string, run: any, tdsC
         organizationId, kind: 'CANDIDATE', isEmployee: true,
         employmentStatus: { notIn: ['RESIGNED', 'TERMINATED'] },
       },
-      select: { id: true, name: true, salaryStopped: true, salaryStopReason: true },
+      select: { id: true, name: true, joinDate: true, salaryStopped: true, salaryStopReason: true },
       orderBy: { name: 'asc' },
     }),
   ]);
   const inRun = new Set(entries.map(e => e.personId));
+  // Someone who joins after the month is rightly not in it
+  const leftOut = people.filter(p => !inRun.has(p.id) && !joinsAfter(p.joinDate, run.period));
   return prePayrollChecks({
     period: run.period,
     entries: [...entries].sort((a, b) => a.person.name.localeCompare(b.person.name)),
-    missing: people.filter(p => !p.salaryStopped && !inRun.has(p.id)),
-    stopped: people.filter(p => p.salaryStopped && !inRun.has(p.id)),
+    missing: leftOut.filter(p => !p.salaryStopped),
+    stopped: leftOut.filter(p => p.salaryStopped),
     tdsComputed,
     validPan: hasValidPan,
   });

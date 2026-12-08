@@ -774,7 +774,7 @@ export default function RunDetail() {
                 </div>
                 <div className="field">
                   <label htmlFor="ent-lop-days">LOP days</label>
-                  <input id="ent-lop-days" className="input" type="number" min={0} step="0.5" value={form.lopDays}
+                  <input id="ent-lop-days" className="input" type="number" min={0} max={Number(form.totalWorkingDays) || undefined} step="0.5" value={form.lopDays}
                     onChange={e => setForm({ ...form, lopDays: e.target.value })} />
                   <span className="hint">Loss of pay — reduces the basic proportionally.</span>
                 </div>

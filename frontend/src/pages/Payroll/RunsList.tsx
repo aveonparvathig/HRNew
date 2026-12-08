@@ -186,7 +186,7 @@ export default function RunsList() {
       <Modal title="New payroll run" open={showModal} onClose={() => setShowModal(false)}>
         <form onSubmit={handleCreate}>
           <p className="modal-lede">
-            All {data?.activeEmployeeCount ?? 0} active employees are added with their current
+            Active employees who joined by the end of the month are added with their current
             package and PF/ESI flags snapshotted. Later raises never change this month.
           </p>
           <div className="form-grid mb-14">
