@@ -482,12 +482,16 @@ export function duplicateGroups(people: any[], field: string): DuplicateGroup[] 
     .sort((a, b) => b.people.length - a.people.length || a.value.localeCompare(b.value));
 }
 
-// Next month's period and a sensible working-days default for it: the same
-// as this run, unless this run used the full calendar month.
-export function nextRunDefaults(period: string, standardDays: number) {
+// Calendar days in a period ("YYYY-MM"): 28 to 31. Salaries are paid on the
+// full month, so this is a run's working days.
+export function daysInPeriod(period: string): number {
+  const [y, m] = period.split('-').map(Number);
+  return new Date(Date.UTC(y, m, 0)).getUTCDate();
+}
+
+// Next month's period and its working days.
+export function nextRunDefaults(period: string) {
   const [y, m] = period.split('-').map(Number);
   const next = m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, '0')}`;
-  const daysIn = (p: string) => { const [yy, mm] = p.split('-').map(Number); return new Date(Date.UTC(yy, mm, 0)).getUTCDate(); };
-  const totalWorkingDays = standardDays === daysIn(period) ? daysIn(next) : Math.min(standardDays || 26, daysIn(next));
-  return { period: next, totalWorkingDays };
+  return { period: next, totalWorkingDays: daysInPeriod(next) };
 }

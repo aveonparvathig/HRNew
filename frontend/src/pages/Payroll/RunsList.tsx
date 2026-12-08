@@ -18,6 +18,12 @@ const monthShort = (period: string) => {
   return new Date(y, m - 1, 1).toLocaleDateString('en-IN', { month: 'short' });
 };
 
+// Calendar days in the month: what the server sets as the run's working days
+const daysInMonth = (period: string) => {
+  const [y, m] = period.split('-').map(Number);
+  return y && m ? new Date(Date.UTC(y, m, 0)).getUTCDate() : '';
+};
+
 const currentMonth = () => new Date().toISOString().slice(0, 7);
 
 export default function RunsList() {
@@ -26,7 +32,7 @@ export default function RunsList() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [showModal, setShowModal] = useState(false);
-  const [form, setForm] = useState({ period: currentMonth(), totalWorkingDays: 26, notes: '' });
+  const [form, setForm] = useState({ period: currentMonth(), notes: '' });
   const [saving, setSaving] = useState(false);
 
   const fetchData = useCallback(async () => {
@@ -190,10 +196,9 @@ export default function RunsList() {
                 onChange={e => setForm({ ...form, period: e.target.value })} />
             </div>
             <div className="field">
-              <label htmlFor="run-days">Total working days *</label>
-              <input id="run-days" className="input" type="number" min={1} max={31} required
-                value={form.totalWorkingDays}
-                onChange={e => setForm({ ...form, totalWorkingDays: parseInt(e.target.value) || 0 })} />
+              <label htmlFor="run-days">Total working days</label>
+              <input id="run-days" className="input" readOnly value={daysInMonth(form.period)} />
+              <span className="hint">Set from the month.</span>
             </div>
           </div>
           <div className="field">
