@@ -241,6 +241,7 @@ router.get('/runs/:runId/reports/reconciliation', asyncHandler((req, res) => pay
 router.get('/runs/:runId/reports/headcount', asyncHandler((req, res) => payrollControlController.headcount(req, res)));
 router.get('/runs/:runId/reports/negative-net', asyncHandler((req, res) => payrollControlController.negativeNet(req, res)));
 router.get('/runs/:runId/reports/anomalies', asyncHandler((req, res) => payrollControlController.anomalies(req, res)));
+router.put('/runs/:runId/working-days', asyncHandler((req, res) => payrollController.setWorkingDays(req, res)));
 router.post('/runs/:runId/recalculate', asyncHandler((req, res) => payrollController.recalculateRun(req, res)));
 router.get('/runs/:runId/reports/pf-esi', asyncHandler((req, res) => payrollController.pfEsiStatement(req, res)));
 router.get('/runs/:runId/reports/comparison', asyncHandler((req, res) => payrollController.runComparison(req, res)));

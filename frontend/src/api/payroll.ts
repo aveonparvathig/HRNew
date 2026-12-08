@@ -188,6 +188,9 @@ export const payrollAPI = {
   releaseRun: (runId: string) => apiClient.post(`/payroll/runs/${runId}/release`),
   holdRun: (runId: string) => apiClient.post(`/payroll/runs/${runId}/hold`),
   recalculateRun: (runId: string) => apiClient.post(`/payroll/runs/${runId}/recalculate`),
+  // The same working days for everyone in a draft run; payslips are recalculated
+  setWorkingDays: (runId: string, totalWorkingDays: number) =>
+    apiClient.put(`/payroll/runs/${runId}/working-days`, { totalWorkingDays }),
   exportRunCsv: (runId: string) =>
     apiClient.get(`/payroll/runs/${runId}/export.csv`, { responseType: 'blob' }),
   getRunPayslips: (runId: string) => apiClient.get(`/payroll/runs/${runId}/payslips`),
