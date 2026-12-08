@@ -175,7 +175,7 @@ export const payrollAPI = {
 
   // Runs
   getRuns: () => apiClient.get('/payroll/runs'),
-  createRun: (data: { period: string; totalWorkingDays: number; notes?: string }) =>
+  createRun: (data: { period: string; notes?: string }) =>
     apiClient.post('/payroll/runs', data),
   getRunDetail: (runId: string) => apiClient.get(`/payroll/runs/${runId}`),
   deleteRun: (runId: string) => apiClient.delete(`/payroll/runs/${runId}`),

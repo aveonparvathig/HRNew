@@ -20,7 +20,7 @@ import {
   postRunInstalments, reverseRunInstalments, overdueLoanChecks, loanBalanceAfter,
 } from '../services/payroll/loanLedger';
 import { esc as escHtml, monthLabel, reportShell } from '../services/payroll/reportHtml';
-import { runStage, nextRunDefaults, cutoffDate } from '../services/payroll/payoutCalc';
+import { runStage, nextRunDefaults, daysInPeriod, cutoffDate } from '../services/payroll/payoutCalc';
 import { prePayrollChecksFor, setRunClaimStatus, claimsOfEntry } from '../services/payroll/payout';
 import { attachOpenArrears } from '../services/payroll/arrears';
 import { startReleaseMails } from '../services/notifications';
@@ -276,10 +276,9 @@ export const payrollController = {
     if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(period)) {
       throw new AppError(400, 'Pick a valid month');
     }
-    const totalWorkingDays = parseInt(req.body.totalWorkingDays);
-    if (!totalWorkingDays || totalWorkingDays < 1 || totalWorkingDays > 31) {
-      throw new AppError(400, 'Total working days must be between 1 and 31');
-    }
+    // Always the month's own days, never typed: a wrong figure here misprices
+    // every loss-of-pay day in the run
+    const totalWorkingDays = daysInPeriod(period);
     const dup = await prisma.payrollRun.findUnique({
       where: { organizationId_period: { organizationId: orgId, period } },
     });
@@ -369,7 +368,7 @@ export const payrollController = {
     // Open next month's run, if asked to and it is not there yet
     let nextRun: { id: string; period: string } | null = null;
     if (settings.autoCreateNextRun) {
-      const next = nextRunDefaults(run.period, standardWorkingDays(run.entries));
+      const next = nextRunDefaults(run.period);
       const exists = await prisma.payrollRun.findUnique({
         where: { organizationId_period: { organizationId: orgId, period: next.period } },
       });
@@ -449,7 +448,7 @@ export const payrollController = {
     const existingIds = new Set(run.entries.map((e: any) => e.personId));
     const missing = (await activeEmployees(orgId)).filter(e => !existingIds.has(e.id));
     if (missing.length) {
-      const twd = run.entries[0]?.totalWorkingDays || 26;
+      const twd = daysInPeriod(run.period);
       await prisma.payslipEntry.createMany({
         data: missing.map(emp => newEntryData(ctx, orgId, run.id, emp, twd)),
       });
@@ -491,7 +490,8 @@ export const payrollController = {
     }
     if (b.totalWorkingDays !== undefined) {
       const twd = parseInt(b.totalWorkingDays);
-      if (!twd || twd < 1 || twd > 31) throw new AppError(400, 'Working days must be 1-31');
+      const monthDays = daysInPeriod(entry.run.period);
+      if (!twd || twd < 1 || twd > monthDays) throw new AppError(400, `Working days must be 1-${monthDays} for this month`);
       merged.totalWorkingDays = twd;
     }
     for (const f of ['empLeaveDays', 'lopDays', 'internetAllowance',
@@ -896,6 +896,7 @@ export const payrollController = {
     };
 
     const ctx = await loadStatutoryContext(orgId, run.period);
+    const monthDays = daysInPeriod(run.period);
     const results: any[] = [];
     let updated = 0, skipped = 0, errors = 0;
     for (let r = 2; r <= ws.rowCount; r++) {
@@ -909,7 +910,7 @@ export const payrollController = {
       const merged: any = { ...entry };
       const twd = col(row, 'totalworkingdays');
       if (twd !== undefined) {
-        if (twd < 1 || twd > 31) { results.push({ row: r, name: entry.person.name, action: 'error: working days must be 1-31' }); errors++; continue; }
+        if (twd < 1 || twd > monthDays) { results.push({ row: r, name: entry.person.name, action: `error: working days must be 1-${monthDays} for this month` }); errors++; continue; }
         merged.totalWorkingDays = Math.round(twd);
       }
       const leave = col(row, 'leavedays');

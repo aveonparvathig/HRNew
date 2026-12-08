@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   payAmount, paymentModeOf, hasBankDetails, runStage, prePayrollChecks, bankFileCsv,
   jvAccounts, journalVoucher, payrollReconciliation, headcountMovement, payrollAnomalies,
-  duplicateGroups, nextRunDefaults, payableOutside, paidOutside, outsidePayDate,
+  duplicateGroups, nextRunDefaults, daysInPeriod, payableOutside, paidOutside, outsidePayDate,
 } from '../payroll/payoutCalc';
 import { computeEntry } from '../payrollCalc';
 
@@ -253,15 +253,14 @@ describe('anomalies and duplicates', () => {
 });
 
 describe('next run', () => {
-  it('moves to the next month, across the year end', () => {
-    expect(nextRunDefaults('2026-10', 26)).toEqual({ period: '2026-11', totalWorkingDays: 26 });
-    expect(nextRunDefaults('2026-12', 26).period).toBe('2027-01');
+  it('opens the next month with its own calendar days', () => {
+    expect(nextRunDefaults('2026-10')).toEqual({ period: '2026-11', totalWorkingDays: 30 });
+    expect(nextRunDefaults('2026-12')).toEqual({ period: '2027-01', totalWorkingDays: 31 });
+    expect(nextRunDefaults('2027-01')).toEqual({ period: '2027-02', totalWorkingDays: 28 });
   });
 
-  it('follows the calendar when this run used the full month', () => {
-    expect(nextRunDefaults('2026-10', 31)).toEqual({ period: '2026-11', totalWorkingDays: 30 });
-    expect(nextRunDefaults('2027-01', 31)).toEqual({ period: '2027-02', totalWorkingDays: 28 });
-    expect(nextRunDefaults('2027-01', 30)).toEqual({ period: '2027-02', totalWorkingDays: 28 }); // February has only 28
+  it('counts the days in a month, leap years included', () => {
+    expect(['2026-11', '2026-12', '2027-02', '2028-02'].map(daysInPeriod)).toEqual([30, 31, 28, 29]);
   });
 });
 
