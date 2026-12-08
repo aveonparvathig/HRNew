@@ -12,6 +12,9 @@
 //   | Designation | {{designation}} |
 //                              a row of a details table; a row with no value is dropped
 //   a blank line               a new paragraph
+//   Sincerely, || Accepted by,
+//                              in a sign-off (the lines with {{signature}}): the
+//                              second part is printed on the right
 //   ---                        on a line of its own: what follows is printed
 //                              after the signature (an acknowledgement slip)
 //   ===                        on a line of its own: what follows starts on a new page
@@ -217,6 +220,19 @@ function tableRow(line: string): [string, string] {
   return [row.trim(), ''];
 }
 
+// "Sincerely, || Accepted by," in a sign-off → what is on the left and on
+// the right. A || inside [[ ]] belongs to it.
+function signOffLine(line: string): [string, string] {
+  let depth = 0;
+  for (let i = 0; i < line.length - 1; i++) {
+    const two = line.slice(i, i + 2);
+    if (two === '[[') { depth++; i++; }
+    else if (two === ']]') { depth--; i++; }
+    else if (two === '||' && depth === 0) return [line.slice(0, i).trim(), line.slice(i + 2).trim()];
+  }
+  return [line, ''];
+}
+
 const inlineSources = (t: TemplateText): string[] => [
   t.subject || '', t.salutation || '',
   ...blocksOf(t.body).flatMap(block => (isTable(block) ? block.split('\n').flatMap(line => tableRow(line)) : [block])),
@@ -350,8 +366,16 @@ const signatureBlock = (data: Data) => `
   <div>${esc(data.signatoryTitle || '')}</div>
 </div>`;
 
+// A line of a sign-off, with what is to its right in a column of its own
+const signOff = (line: string, data: Data) => {
+  const [left, right] = signOffLine(line);
+  if (!right) return `<div>${renderInline(left, data)}</div>`;
+  return `<div style="display:flex;"><div style="width:70%;">${renderInline(left, data)}</div><div>${renderInline(right, data)}</div></div>`;
+};
+
 // The body: paragraphs and details tables. A paragraph left with nothing
-// in it, and a table row with no value, are dropped.
+// in it, a table row with no value, and an empty line of a typed letter
+// are dropped.
 export function renderBody(body: string, data: Data): string {
   return blocksOf(body).map(block => {
     if (isTable(block)) {
@@ -366,9 +390,9 @@ export function renderBody(body: string, data: Data): string {
     if (lines.some(line => line === '{{signature}}')) {
       // A sign-off: its lines as typed, with the signature where it is
       // placed, kept together on one page
-      return `<div style="margin:0 0 18px;break-inside:avoid;page-break-inside:avoid;">${lines.map(line => (line === '{{signature}}' ? signatureBlock(data) : `<div>${renderInline(line, data)}</div>`)).join('')}</div>`;
+      return `<div style="margin:0 0 18px;break-inside:avoid;page-break-inside:avoid;">${lines.map(line => (line === '{{signature}}' ? signatureBlock(data) : signOff(line, data))).join('')}</div>`;
     }
-    const html = lines.map(line => renderInline(line, data)).join('<br/>');
+    const html = lines.map(line => renderInline(line, data)).filter(line => !data._typed || line.trim()).join('<br/>');
     return html.replace(/<br\/>/g, '').trim() ? paragraph(html) : '';
   }).join('');
 }
@@ -630,25 +654,21 @@ export const BUILT_IN_TEMPLATES: BuiltInTemplate[] = [
     ),
   },
   {
+    // The internship offer as Aveon writes it in Word: who it is to comes
+    // above the greeting, and the student signs beside the signatory.
     code: 'INTERNSHIP_OFFER', name: 'Internship Offer Letter', audience: 'INTERN',
     subject: 'INTERNSHIP OFFER LETTER',
-    salutation: 'Dear {{recipientName}},',
+    salutation: '',
     body: lines(
-      'With reference to your application[[ through **{{collegeName}}**]], we are pleased to offer you an internship at **{{orgName}}** as **{{internshipRole}}**. Your internship will commence on **{{startDate}}** and conclude on **{{endDate}}**, on the following terms:',
-      [
-        '| Internship Role | {{internshipRole}} |',
-        '| College | {{collegeName}} |',
-        '| Course | {{course}} |',
-        '| Roll Number | {{rollNumber}} |',
-        '| Duration | {{startDate}} to {{endDate}} |',
-        '| Location | {{workLocation}} |',
-        '| Stipend | [[{{stipend}} per month||Unpaid]] |',
-        '| Mentor / Guide | {{mentor}} |',
-      ].join('\n'),
-      'During the internship you will work on assigned projects and activities under the guidance of your mentor[[, **{{mentor}}**]]. You are expected to abide by the rules and regulations of the organisation, maintain regular attendance, and keep all proprietary and client information strictly confidential.',
-      'This internship is a training engagement and does not constitute an offer of employment. On successful completion, you will be issued an internship experience certificate.',
+      '{{recipientName}}\n[[Roll No- {{rollNumber}}]]\n{{course}}\n{{collegeName}}',
+      'Dear {{recipientName}}',
+      // No "a" before the role: it would be wrong for an "Accounts Intern"
+      'We are pleased to offer you an internship at our company {{orgName}}[[ as {{internshipRole}}]]. Your internship starts on {{startDate}}.',
+      'The terms and conditions of your Internship with the Company are set forth below:',
+      'Subject to your acceptance of the terms and conditions contained herein, your project and responsibilities during the Term will be determined by the supervisor assigned to you for the duration of the Internship.',
+      'The Internship cannot be construed as an employment offer with {{orgName}}.',
       '[[{{terms}}]]',
-      'Please sign and return a copy of this letter as a token of your acceptance. We welcome you to **{{orgName}}** and wish you a rewarding learning experience.',
+      'Sincerely, || Accepted by,\n{{signature}}',
     ),
   },
   {
@@ -674,6 +694,10 @@ export const RETIRED_WORDINGS: Record<string, string[]> = {
     'e68cd282c8830dac0e30896d4cee6584dfd2c11c38f8750937ee0ab691f2437d',
     // As the Word sample, before the documents list had a page of its own
     'e2b090aa67969f9d2594cc25cdf01c9587de33806573f0551a94c870c6306a41',
+  ],
+  INTERNSHIP_OFFER: [
+    // With the details table, before it followed the Word sample
+    '35f671620799bb17e0c0403a2ad17eb66f308acc362eaeff7c11fb856f0e3370',
   ],
 };
 
