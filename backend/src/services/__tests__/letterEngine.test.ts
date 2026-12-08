@@ -157,8 +157,9 @@ describe('checking a template', () => {
   });
 });
 
-// The five letters that were fixed in the program must come out the same
-// from their starting templates, whatever is and is not filled in.
+// The letters that were fixed in the program must come out the same from
+// their starting templates, whatever is and is not filled in. The internship
+// offer has since been reworded to follow the Word sample.
 describe('starting templates against the letters as they were', () => {
   const flat = (html: string) => html.replace(/\s+/g, ' ').replace(/<strong>\s*<\/strong>/g, '').replace(/\s+/g, ' ')
     .replace(/> </g, '><').replace(/ <\/p>/g, '</p>').trim();
@@ -175,7 +176,7 @@ describe('starting templates against the letters as they were', () => {
     'another signatory, no reference': { ...full, refNo: '', signatoryName: 'S. Priya', signatoryTitle: 'HR Manager', recipientAddress: '' },
   };
 
-  for (const code of Object.keys(DOC_TYPES)) {
+  for (const code of Object.keys(DOC_TYPES).filter(c => c !== 'INTERNSHIP_OFFER')) {
     for (const [label, data] of Object.entries(cases)) {
       it(`${code}: ${label}`, () => {
         expect(flat(renderLetter(builtInTemplate(code)!, brand, data))).toBe(flat(legacyLetter(code, brand, data)));
@@ -242,6 +243,49 @@ describe('starting templates against the letters as they were', () => {
     expect(keys).not.toContain('recipientAddress');
     expect(keys).toEqual(expect.arrayContaining(['designation', 'probationMonths', 'probationSalary', 'monthlyPackage', 'joiningDate', 'acceptDays']));
     expect(keys.slice(-2)).toEqual(['signatoryName', 'signatoryTitle']);
+  });
+
+  describe('the internship offer letter, as the Word sample', () => {
+    const offer = builtInTemplate('INTERNSHIP_OFFER')!;
+    const student = {
+      recipientName: 'Priya R', rollNumber: '21CS042', course: 'Master of Business Administration', collegeName: 'City College',
+      internshipRole: 'Accounts Intern', startDate: '2026-07-01',
+    };
+
+    it('is addressed to the student, with every field filled', () => {
+      const html = renderLetter(offer, brand, student);
+      expect(html).toContain('Priya R<br/>Roll No- 21CS042<br/>Master of Business Administration<br/>City College</p>');
+      expect(html.indexOf('Dear Priya R')).toBeGreaterThan(html.indexOf('City College'));
+      expect(html).toContain('an internship at our company Acme Systems as Accounts Intern. Your internship starts on 1st July 2026.');
+      expect(html).toContain('cannot be construed as an employment offer with Acme Systems.');
+      expect(html).not.toMatch(/\{\{|\[\[|\|\||undefined|_{5}/);
+    });
+
+    it('leaves no gap for what is not on record', () => {
+      const html = renderLetter(offer, brand, { ...student, rollNumber: '', course: '', internshipRole: '' });
+      expect(html).toContain('Priya R<br/>City College</p>');
+      expect(html).toContain('at our company Acme Systems. Your internship');
+    });
+
+    it('has the student sign beside the signatory', () => {
+      const html = renderLetter(offer, brand, student);
+      expect(html).toMatch(/<div[^>]*>Sincerely,<\/div><div>Accepted by,<\/div>/);
+      expect(html).toMatch(/<div>R\. Kumar<\/div>\s*<div>Director<\/div>/);
+    });
+
+    it('asks only for what it prints', () => {
+      expect(formFields(offer).map(f => f.key))
+        .toEqual(['rollNumber', 'course', 'collegeName', 'internshipRole', 'startDate', 'terms', 'signatoryName', 'signatoryTitle']);
+    });
+
+    it('replaces the earlier wording where HR has not changed it', () => {
+      expect(RETIRED_WORDINGS.INTERNSHIP_OFFER).toHaveLength(1);
+      expect(RETIRED_WORDINGS.INTERNSHIP_OFFER).not.toContain(createHash('sha256').update(offer.body).digest('hex'));
+    });
+  });
+
+  it('leaves a || inside [[ ]] of a sign-off alone', () => {
+    expect(renderBody('[[{{mentor}}||Regards]],\n{{signature}}', {})).toContain('<div>Regards,</div>');
   });
 
   it('remembers the wordings it replaced', () => {

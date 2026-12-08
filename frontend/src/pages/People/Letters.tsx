@@ -222,6 +222,7 @@ const MARKS: [string, string][] = [
   ['---', 'on a line of its own: what follows comes after the signature, e.g. an acknowledgement'],
   ['===', 'on a line of its own: what follows starts on a new page'],
   ['Regards,\n{{signature}}', 'signs where you put it, and lays the letter out as typed in Word: no date or address block, Rs. 18,000/-, 4th May 2026'],
+  ['Sincerely, || Accepted by,\n{{signature}}', 'the same, with a second place to sign on the right'],
 ];
 
 function TemplatesTab({ data, reload }: { data: any; reload: () => void }) {
