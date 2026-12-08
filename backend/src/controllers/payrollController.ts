@@ -308,6 +308,8 @@ export const payrollController = {
     const stillCovered = new Set<string>(sorted.filter((e: any) => coveredEarlier(ctx, e.personId)).map((e: any) => e.personId));
     res.json({
       ...run,
+      // Kept on each entry, not the run: what most of them have
+      totalWorkingDays: standardWorkingDays(run.entries) || daysInPeriod(run.period),
       financialYear: financialYearOf(run.period).label,
       tdsAuto: Boolean(ctx.tax),
       stage: runStage(run, run.entries),
