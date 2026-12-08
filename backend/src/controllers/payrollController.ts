@@ -313,6 +313,7 @@ export const payrollController = {
       ...run,
       // Kept on each entry, not the run: what most of them have
       totalWorkingDays: standardWorkingDays(run.entries) || daysInPeriod(run.period),
+      monthDays: daysInPeriod(run.period),
       financialYear: financialYearOf(run.period).label,
       tdsAuto: Boolean(ctx.tax),
       stage: runStage(run, run.entries),
@@ -477,6 +478,44 @@ export const payrollController = {
       newValue: `${run.entries.length} entries${missing.length ? `, ${missing.length} added` : ''}`,
     }]);
     res.json({ message: `Recalculated ${run.entries.length} entries${missing.length ? `, added ${missing.length} new employee(s)` : ''}` });
+  },
+
+  // One working-days figure for everyone in a draft run. Leave, LOP and
+  // one-offs stay as they are; every payslip is worked out again.
+  async setWorkingDays(req: any, res: Response) {
+    const orgId = req.user?.organizationId;
+    const run = await fetchOrgRun(req.params.runId, orgId, true);
+    assertInputsOpen(run);
+    const monthDays = daysInPeriod(run.period);
+    const days = Number(req.body.totalWorkingDays);
+    if (!Number.isInteger(days) || days < 1 || days > monthDays) {
+      throw new AppError(400, `Working days must be a whole number from 1 to ${monthDays} for this month`);
+    }
+    const tooMuchLop = sortEntries(run.entries).filter((e: any) => lopProblem(e.lopDays, days));
+    if (tooMuchLop.length) {
+      throw new AppError(400, `LOP days would not fit ${days} working days for ${tooMuchLop.map((e: any) => `${e.person.name} (${e.lopDays})`).join(', ')}. Nothing was changed.`);
+    }
+    const changed = run.entries.filter((e: any) => e.totalWorkingDays !== days);
+    if (changed.length) {
+      const ctx = await loadStatutoryContext(orgId, run.period);
+      // All or none: half a run on one figure and half on another is worse than either
+      await prisma.$transaction(changed.map((e: any) => prisma.payslipEntry.update({
+        where: { id: e.id },
+        data: { totalWorkingDays: days, ...computeFullEntry(ctx, { ...e, totalWorkingDays: days }, e.lines, statutoryOptions(e)) },
+      })));
+      await saveTaxWorkings(ctx.tax, orgId, run.id);
+      await saveRecurringLines(ctx, orgId, run.id);
+      await logPayrollAudit(req, changed.map((e: any) => ({
+        action: 'ENTRY_UPDATED' as const, runId: run.id, entryId: e.id, personId: e.personId,
+        period: run.period, personName: e.person.name,
+        field: 'totalWorkingDays', oldValue: String(e.totalWorkingDays), newValue: String(days),
+      })));
+    }
+    res.json({
+      message: changed.length
+        ? `Working days set to ${days}. ${changed.length} payslip${changed.length === 1 ? '' : 's'} recalculated.`
+        : `Everyone is already on ${days} working days.`,
+    });
   },
 
   // ---- Entries -----------------------------------------------------------

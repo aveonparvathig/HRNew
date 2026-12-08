@@ -73,6 +73,9 @@ export default function RunDetail() {
   const [claims, setClaims] = useState<any>(null);
   const [holdModal, setHoldModal] = useState<any>(null); // entry whose salary is being held
   const [holdReason, setHoldReason] = useState('');
+  const [daysModal, setDaysModal] = useState(false); // working days for the whole run
+  const [runDays, setRunDays] = useState('');
+  const [daysError, setDaysError] = useState('');
   // How the register reads: one department or all, the order, grouped by
   // designation, and only the rows that changed since last month
   const [dept, setDept] = useState('');
@@ -199,6 +202,23 @@ export default function RunDetail() {
       fetchData();
     } catch (err: any) {
       setError(err.response?.data?.error || 'Action failed');
+    }
+  };
+
+  const handleWorkingDays = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSaving(true);
+    setDaysError('');
+    try {
+      const res = await payrollAPI.setWorkingDays(run.id, Number(runDays));
+      setSuccess(res.data.message);
+      setError('');
+      setDaysModal(false);
+      fetchData();
+    } catch (err: any) {
+      setDaysError(err.response?.data?.error || 'Failed to change the working days');
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -364,6 +384,12 @@ export default function RunDetail() {
                 {canEdit && (
                   <Button icon="calendar" onClick={() => setAttModal(true)}>
                     Import attendance
+                  </Button>
+                )}
+                {canEdit && (
+                  <Button title="Change the working days for everyone in this run"
+                    onClick={() => { setRunDays(String(run.monthDays)); setDaysError(''); setDaysModal(true); }}>
+                    Working days
                   </Button>
                 )}
                 <Button onClick={() => act(() => payrollAPI.recalculateRun(run.id))}>
@@ -945,6 +971,27 @@ export default function RunDetail() {
             </div>
           </form>
         )}
+      </Modal>
+
+      {/* Working days for the whole run */}
+      <Modal title={`Working days — ${monthLabel(run.period)}`} open={daysModal} onClose={() => setDaysModal(false)}>
+        <form onSubmit={handleWorkingDays}>
+          <p className="modal-lede">
+            Sets the same working days for all {t.employees} employees and recalculates their pay.
+            Leave, LOP and one-offs stay as they are.
+          </p>
+          {daysError && <ErrorAlert message={daysError} />}
+          <div className="field pr-mb-16">
+            <label htmlFor="run-working-days">Working days *</label>
+            <input id="run-working-days" className="input" type="number" min={1} max={run.monthDays} step={1} required autoFocus
+              value={runDays} onChange={e => setRunDays(e.target.value)} />
+            <span className="hint">{monthLabel(run.period)} has {run.monthDays} days. Most of this run is on {run.totalWorkingDays} now.</span>
+          </div>
+          <div className="form-actions">
+            <Button variant="ghost" onClick={() => setDaysModal(false)}>Cancel</Button>
+            <Button type="submit" variant="primary" loading={saving}>{saving ? 'Recalculating…' : 'Set for everyone'}</Button>
+          </div>
+        </form>
       </Modal>
 
       {/* Attendance import */}
