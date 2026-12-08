@@ -40,6 +40,13 @@ export interface EntryInputs {
   loanDeduction?: number;
 }
 
+// What is wrong with an entry's loss-of-pay days, or null.
+export function lopProblem(lopDays: number, totalWorkingDays: number): string | null {
+  if (lopDays < 0) return 'LOP days cannot be negative';
+  if (lopDays > totalWorkingDays) return `LOP days (${lopDays}) cannot be more than the working days (${totalWorkingDays})`;
+  return null;
+}
+
 export function computeEntry(inp: EntryInputs, s: any) {
   const twd = inp.totalWorkingDays || 0;
   const empLeave = Number(inp.empLeaveDays || 0);
@@ -54,7 +61,7 @@ export function computeEntry(inp: EntryInputs, s: any) {
   const loanDeduction = Number(inp.loanDeduction || 0);
 
   const presentDays = twd - empLeave;
-  const payDays = twd - lop;
+  const payDays = Math.max(0, twd - lop); // never negative pay, whatever LOP says
 
   const perDay = twd ? (inp.monthlyPackage * s.basicPercentOfPackage / 100) / twd : 0;
   const basic = r0(perDay * payDays);

@@ -1,5 +1,6 @@
 // Run workflow, payout and control rules. Pure, DB-independent: callers
 // pass runs, entries (with their person) and settings.
+import { lopProblem } from '../payrollCalc';
 import { allColumns, columnTotal } from './lines';
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
@@ -102,8 +103,8 @@ export function cutoffDue(period: string, day: number, today: string, createdOn:
 export interface PayrollCheck {
   entryId: string;
   personName: string;
-  code: 'NEGATIVE_NET' | 'NO_BANK_ACCOUNT' | 'NO_PAN' | 'LEFT_EARLIER' | 'LEFT_FULL_PAY'
-    | 'JOINED_FULL_PAY' | 'NOT_IN_RUN' | 'SALARY_STOPPED' | 'SALARY_HELD';
+  code: 'NEGATIVE_NET' | 'LOP_INVALID' | 'NO_BANK_ACCOUNT' | 'NO_PAN' | 'LEFT_EARLIER' | 'LEFT_FULL_PAY'
+    | 'JOINED_FULL_PAY' | 'JOINS_LATER' | 'NOT_IN_RUN' | 'SALARY_STOPPED' | 'SALARY_HELD';
   message: string;
   blocking?: boolean; // the run cannot be finalized until this is dealt with
 }
@@ -128,7 +129,7 @@ export interface PrePayrollInput {
 }
 
 // What to look at before locking a month's payroll. Only negative net pay
-// blocks; the rest are for HR to judge.
+// and impossible LOP days block; the rest are for HR to judge.
 export function prePayrollChecks(inp: PrePayrollInput): PayrollCheck[] {
   const { first, last } = periodBounds(inp.period);
   const checks: PayrollCheck[] = [];
@@ -140,6 +141,10 @@ export function prePayrollChecks(inp: PrePayrollInput): PayrollCheck[] {
         ...base, code: 'NEGATIVE_NET', blocking: true,
         message: `Net pay is ${inr(e.netPayable)}: deductions exceed earnings. Reduce a deduction or move it to a later month.`,
       });
+    }
+    const badLop = lopProblem(e.lopDays, e.totalWorkingDays);
+    if (badLop) {
+      checks.push({ ...base, code: 'LOP_INVALID', blocking: true, message: `${badLop}. Correct the LOP or the working days.` });
     }
     if (e.payStatus === 'HOLD') {
       checks.push({ ...base, code: 'SALARY_HELD', message: `Salary is on hold${e.holdReason ? `: ${e.holdReason}` : ''}. It is computed but will not be paid.` });
@@ -155,6 +160,9 @@ export function prePayrollChecks(inp: PrePayrollInput): PayrollCheck[] {
       checks.push({ ...base, code: 'LEFT_EARLIER', message: `Left on ${dateLabel(p.leavingDate)}, before this month, but is in the run.` });
     } else if (p.leavingDate && p.leavingDate < last && fullPay) {
       checks.push({ ...base, code: 'LEFT_FULL_PAY', message: `Leaves on ${dateLabel(p.leavingDate)} but is paid for the full month.` });
+    }
+    if (joinsAfter(p.joinDate, inp.period)) {
+      checks.push({ ...base, code: 'JOINS_LATER', message: `Joins on ${dateLabel(p.joinDate)}, after this month, but is in the run. Open Edit and choose Remove from run.` });
     }
     if (p.joinDate && p.joinDate > first && p.joinDate <= last && fullPay) {
       checks.push({ ...base, code: 'JOINED_FULL_PAY', message: `Joined on ${dateLabel(p.joinDate)} but is paid for the full month.` });
@@ -488,6 +496,11 @@ export function daysInPeriod(period: string): number {
   const [y, m] = period.split('-').map(Number);
   return new Date(Date.UTC(y, m, 0)).getUTCDate();
 }
+
+// Whether someone joins only after a period has ended, and so has no salary
+// in it. No joining date on record counts as already here.
+export const joinsAfter = (joinDate: string | null | undefined, period: string): boolean =>
+  Boolean(joinDate) && joinDate!.slice(0, 7) > period;
 
 // Next month's period and its working days.
 export function nextRunDefaults(period: string) {

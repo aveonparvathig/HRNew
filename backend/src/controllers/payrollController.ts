@@ -1,7 +1,7 @@
 import { Response } from 'express';
 import { prisma } from '../config/database';
 import { AppError } from '../middleware/errorHandler';
-import { renderPayslipHtml } from '../services/payrollCalc';
+import { renderPayslipHtml, lopProblem } from '../services/payrollCalc';
 import { usedColumns, columnValue } from '../services/payroll/lines';
 import {
   loadStatutoryContext, computeFullEntry, esiFlagFor, coveredEarlier, locationOptions, LOCATION_FOR_PAYROLL,
@@ -20,7 +20,7 @@ import {
   postRunInstalments, reverseRunInstalments, overdueLoanChecks, loanBalanceAfter,
 } from '../services/payroll/loanLedger';
 import { esc as escHtml, monthLabel, reportShell } from '../services/payroll/reportHtml';
-import { runStage, nextRunDefaults, daysInPeriod, cutoffDate } from '../services/payroll/payoutCalc';
+import { runStage, nextRunDefaults, daysInPeriod, joinsAfter, cutoffDate } from '../services/payroll/payoutCalc';
 import { prePayrollChecksFor, setRunClaimStatus, claimsOfEntry } from '../services/payroll/payout';
 import { attachOpenArrears } from '../services/payroll/arrears';
 import { startReleaseMails } from '../services/notifications';
@@ -118,6 +118,10 @@ async function activeEmployees(organizationId: string) {
   });
 }
 
+// Who belongs in a month's run: active employees who had joined by its end.
+const employeesFor = async (organizationId: string, period: string) =>
+  (await activeEmployees(organizationId)).filter(e => !joinsAfter(e.joinDate, period));
+
 // Statutory inputs of an existing entry: its employee's state and any
 // manually entered Professional Tax.
 const statutoryOptions = (entry: any) => ({
@@ -197,9 +201,9 @@ function lineChanges(before: any[], after: any[]) {
 
 // A draft run for a month with an entry for every active employee.
 async function createRunFor(req: any, organizationId: string, period: string, totalWorkingDays: number, notes: string, automatic = false) {
-  const employees = await activeEmployees(organizationId);
+  const employees = await employeesFor(organizationId, period);
   if (employees.length === 0) {
-    throw new AppError(400, 'No active employees found. Add employees in People first.');
+    throw new AppError(400, 'No active employees had joined by the end of this month. Check joining dates in People.');
   }
   const ctx = await loadStatutoryContext(organizationId, period);
   const run = await prisma.payrollRun.create({ data: { organizationId, period, notes } });
@@ -347,6 +351,11 @@ export const payrollController = {
     if (negative.length) {
       throw new AppError(400, `Net pay is negative for ${negative.map((e: any) => e.person.name).join(', ')}. Reduce a deduction or move it to a later month before finalizing.`);
     }
+    // Such an entry computes to no pay at all, so it must not slip through
+    const badLop = sortEntries(run.entries).filter((e: any) => lopProblem(e.lopDays, e.totalWorkingDays));
+    if (badLop.length) {
+      throw new AppError(400, `LOP days do not fit the working days for ${badLop.map((e: any) => e.person.name).join(', ')}. Correct them before finalizing.`);
+    }
     const settings = await settingsFor(orgId);
     // Loan instalments this run deducted become repayments in the ledger
     await postRunInstalments(run, await actorName(req.user?.userId));
@@ -446,7 +455,7 @@ export const payrollController = {
     }
 
     const existingIds = new Set(run.entries.map((e: any) => e.personId));
-    const missing = (await activeEmployees(orgId)).filter(e => !existingIds.has(e.id));
+    const missing = (await employeesFor(orgId, run.period)).filter(e => !existingIds.has(e.id));
     if (missing.length) {
       const twd = daysInPeriod(run.period);
       await prisma.payslipEntry.createMany({
@@ -498,6 +507,8 @@ export const payrollController = {
       'salaryArrearAllowance', 'salaryAdvance', 'tds', 'monthlyPackage']) {
       if (b[f] !== undefined) merged[f] = num(b[f]);
     }
+    const badLop = lopProblem(merged.lopDays, merged.totalWorkingDays);
+    if (badLop) throw new AppError(400, badLop);
     if (b.isEsiEligible !== undefined) merged.isEsiEligible = Boolean(b.isEsiEligible);
     if (b.isPfApplicable !== undefined) merged.isPfApplicable = Boolean(b.isPfApplicable);
     if (b.remarks !== undefined) merged.remarks = String(b.remarks);
@@ -919,6 +930,8 @@ export const payrollController = {
       const tds = col(row, 'tds');
       if (leave !== undefined) merged.empLeaveDays = leave;
       if (lop !== undefined) merged.lopDays = lop;
+      const badLop = lopProblem(merged.lopDays, merged.totalWorkingDays);
+      if (badLop) { results.push({ row: r, name: entry.person.name, action: `error: ${badLop}` }); errors++; continue; }
       if (advance !== undefined) merged.salaryAdvance = advance;
       if (tds !== undefined && !computesTds(ctx, entry.personId)) merged.tds = tds;
 

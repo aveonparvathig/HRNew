@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { computeEntry, amountInWords } from '../payrollCalc';
+import { computeEntry, lopProblem, amountInWords } from '../payrollCalc';
 
 // The Excel-default settings every new org starts with.
 const SETTINGS = {
@@ -17,6 +17,20 @@ const SETTINGS = {
   pfWageFactor: 60,
   pfEmployerMatchesEmployee: true,
 };
+
+describe('loss-of-pay limits', () => {
+  it('never pays a negative salary', () => {
+    const r = computeEntry({ monthlyPackage: 15000, totalWorkingDays: 12, lopDays: 18, isPfApplicable: true }, SETTINGS);
+    expect([r.payDays, r.grossSalary, r.pfEmployee, r.netPayable]).toEqual([0, 0, 0, 0]);
+  });
+
+  it('accepts LOP up to the working days and no further', () => {
+    expect(lopProblem(0, 30)).toBeNull();
+    expect(lopProblem(30, 30)).toBeNull();
+    expect(lopProblem(30.5, 30)).toMatch(/cannot be more/);
+    expect(lopProblem(-1, 30)).toMatch(/negative/);
+  });
+});
 
 describe('computeEntry — reproduces the source Salary Excel exactly', () => {
   it('full month, PF-enrolled (₹45,000)', () => {

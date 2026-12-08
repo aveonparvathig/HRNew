@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   payAmount, paymentModeOf, hasBankDetails, runStage, prePayrollChecks, bankFileCsv,
   jvAccounts, journalVoucher, payrollReconciliation, headcountMovement, payrollAnomalies,
-  duplicateGroups, nextRunDefaults, daysInPeriod, payableOutside, paidOutside, outsidePayDate,
+  duplicateGroups, nextRunDefaults, daysInPeriod, joinsAfter, payableOutside, paidOutside, outsidePayDate,
 } from '../payroll/payoutCalc';
 import { computeEntry } from '../payrollCalc';
 
@@ -79,7 +79,13 @@ describe('pre-payroll checks', () => {
     expect(codes([entry('1', 'Asha', 30000)])).toEqual([]);
   });
 
-  it('blocks on negative net pay only', () => {
+  it('blocks on more LOP days than working days', () => {
+    const checks = prePayrollChecks({ ...base, entries: [entry('1', 'Asha', 30000, { lopDays: 18, totalWorkingDays: 12 })] });
+    expect(checks.filter(c => c.blocking).map(c => c.code)).toEqual(['LOP_INVALID']);
+    expect(codes([entry('1', 'Asha', 30000, { lopDays: 30 })])).toEqual([]); // a whole month unpaid is fine
+  });
+
+  it('blocks on negative net pay', () => {
     const checks = prePayrollChecks({ ...base, entries: [entry('1', 'Asha', 30000, { netPayable: -500 })] });
     expect(checks).toHaveLength(1);
     expect(checks[0]).toMatchObject({ code: 'NEGATIVE_NET', blocking: true });
@@ -95,6 +101,15 @@ describe('pre-payroll checks', () => {
     expect(codes([noPan])).toEqual([]);
     expect(codes([noPan], { tdsComputed: true })).toEqual(['NO_PAN']);
     expect(codes([{ ...noPan, tds: 500 }])).toEqual(['NO_PAN']);
+  });
+
+  it('points out someone who joins after the month', () => {
+    expect(codes([entry('1', 'Asha', 30000, {}, { joinDate: '2026-11-01' })])).toEqual(['JOINS_LATER']);
+    expect(joinsAfter('2026-12-07', '2026-11')).toBe(true);
+    expect(joinsAfter('2026-12-07', '2026-12')).toBe(false);
+    expect(joinsAfter('2026-11-30', '2026-11')).toBe(false);
+    expect(joinsAfter('2027-01-01', '2026-12')).toBe(true);
+    expect([null, undefined, ''].map(d => joinsAfter(d, '2026-11'))).toEqual([false, false, false]);
   });
 
   it('catches leavers and joiners paid for the full month', () => {
