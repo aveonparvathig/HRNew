@@ -4,26 +4,47 @@
 #   hr.aveoninfotech.com   -> automatic HTTPS via Let's Encrypt
 #   :80                    -> plain HTTP (local smoke test / behind another LB)
 
-{$SITE_ADDRESS}
-
-encode gzip
-
-# API + health to the backend
-handle /api/* {
-	reverse_proxy backend:3000
-}
-handle /health {
-	reverse_proxy backend:3000
+# Attendance readers (eSSL / ZKTeco) call these paths, not /api.
+(devices) {
+	handle /iclock/* {
+		reverse_proxy backend:3000
+	}
+	handle /d/* {
+		reverse_proxy backend:3000
+	}
 }
 
-# Everything else is the SPA
-handle {
-	reverse_proxy frontend:3000
+{$SITE_ADDRESS} {
+	encode gzip
+
+	# API + health to the backend
+	handle /api/* {
+		reverse_proxy backend:3000
+	}
+	handle /health {
+		reverse_proxy backend:3000
+	}
+	import devices
+
+	# Everything else is the SPA
+	handle {
+		reverse_proxy frontend:3000
+	}
+
+	header {
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy strict-origin-when-cross-origin
+		-Server
+	}
 }
 
-header {
-	X-Content-Type-Options nosniff
-	X-Frame-Options DENY
-	Referrer-Policy strict-origin-when-cross-origin
-	-Server
+# Plain HTTP for readers that can't use HTTPS: their paths only, never the app.
+# Not reachable unless the port is published, see
+# deploy/docker-compose.devices-http.yml.
+http://:8081 {
+	import devices
+	handle {
+		respond 404
+	}
 }

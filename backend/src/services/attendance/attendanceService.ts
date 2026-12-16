@@ -3,6 +3,8 @@ import { AppError } from '../../middleware/errorHandler';
 import { settingsFor } from '../leave/leaveService';
 import { addDays, daySummary, dayStatus, isRealDate, monthTotals, workDateOf, type Punch } from '../attendanceCalc';
 import { recomputeEntry } from '../payroll/arrears';
+import { directionFor, isAttlogFile, parseAttlogFile } from './punchFormat';
+import { buildMatcher } from './punchMatch';
 import { buildWeekOffPredicate, sanitizeWeekOffRules, type WeekOffRule } from '../weekOff';
 
 // A person's effective week-offs: their profile override (days and/or
@@ -195,49 +197,82 @@ export async function deleteSwipe(organizationId: string, swipeId: string) {
   return true;
 }
 
-// Import swipes from CSV text: "empNo, date (YYYY-MM-DD), time (HH:MM), direction (IN/OUT)".
-// A header line and blank lines are skipped; direction accepts IN/OUT/I/O, or
-// blank/AUTO to work it out. Swipes already on record are counted, not repeated.
-export async function importSwipes(organizationId: string, text: string) {
-  const people = await prisma.person.findMany({
-    where: { organizationId, kind: 'CANDIDATE', isEmployee: true }, select: { id: true, employeeNo: true },
-  });
-  const byCode = new Map(people.filter(p => p.employeeNo).map(p => [p.employeeNo.trim().toLowerCase(), p.id]));
-  const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
-  const parsed: { line: number; personId: string; date: string; time: string; direction: string }[] = [];
-  const skipped: { line: number; reason: string }[] = [];
-  lines.forEach((line, i) => {
-    const c = line.split(/[,\t;]/).map(x => x.trim());
-    if (i === 0 && /emp|code|date|time|direction|punch/i.test(line) && !/^\d{4}-\d{2}-\d{2}$/.test(c[1] || '')) return; // header
-    const [code, date, time, dirRaw] = c;
-    const personId = byCode.get((code || '').toLowerCase());
-    if (!personId) { skipped.push({ line: i + 1, reason: `unknown employee "${code}"` }); return; }
-    if (!isRealDate(date || '')) { skipped.push({ line: i + 1, reason: 'bad date (need YYYY-MM-DD)' }); return; }
-    if (!TIME.test(time || '')) { skipped.push({ line: i + 1, reason: 'bad time (need HH:MM)' }); return; }
-    const d = (dirRaw || '').toUpperCase();
-    const direction = d === 'IN' || d === 'I' ? 'IN' : d === 'OUT' || d === 'O' ? 'OUT' : d === '' || d === 'AUTO' ? 'AUTO' : '';
-    if (!direction) { skipped.push({ line: i + 1, reason: 'direction must be IN, OUT or blank' }); return; }
-    parsed.push({ line: i + 1, personId, date, time, direction });
-  });
+// Employees by the IDs punches carry.
+export async function loadMatcher(organizationId: string) {
+  return buildMatcher(await prisma.person.findMany({
+    where: { organizationId, kind: 'CANDIDATE', isEmployee: true },
+    select: { id: true, biometricId: true, employeeNo: true, employmentStatus: true },
+  }));
+}
 
-  let created = 0, duplicates = 0;
-  if (parsed.length) {
-    const dates = parsed.map(r => r.date).sort();
-    const [shiftFor, locked] = await Promise.all([
-      loadShiftLookup(organizationId, dates[0], dates[dates.length - 1]),
-      prisma.attendancePeriod.findMany({ where: { organizationId, status: 'FINALISED' }, select: { month: true } }),
-    ]);
-    const lockedMonths = new Set(locked.map(p => p.month));
-    const rows: any[] = [];
-    for (const { line, ...r } of parsed) {
-      const month = workDateOf(r.date, r.time, shiftFor(r.personId)).slice(0, 7);
-      if (lockedMonths.has(month)) { skipped.push({ line, reason: `attendance for ${month} is finalised` }); continue; }
-      rows.push({ organizationId, ...r, source: 'IMPORT' });
-    }
-    if (rows.length) created = (await prisma.swipe.createMany({ data: rows, skipDuplicates: true })).count;
-    duplicates = rows.length - created;
-    skipped.sort((a, b) => a.line - b.line);
+export interface NewPunch { personId: string; date: string; time: string; direction: string }
+
+// Save many punches, from a file or a reader. Ones already on record are
+// counted, not repeated; ones in a finalised month are handed back.
+export async function savePunches<T extends NewPunch>(organizationId: string, punches: T[], source: 'IMPORT' | 'DEVICE', deviceId = '') {
+  const locked: { punch: T; month: string }[] = [];
+  if (!punches.length) return { created: 0, duplicates: 0, locked };
+  let first = punches[0].date, last = first;
+  for (const { date } of punches) { if (date < first) first = date; if (date > last) last = date; }
+  const [shiftFor, periods] = await Promise.all([
+    loadShiftLookup(organizationId, first, last),
+    prisma.attendancePeriod.findMany({ where: { organizationId, status: 'FINALISED' }, select: { month: true } }),
+  ]);
+  const lockedMonths = new Set(periods.map(p => p.month));
+  const rows: any[] = [];
+  for (const punch of punches) {
+    const { personId, date, time, direction } = punch;
+    const month = workDateOf(date, time, shiftFor(personId)).slice(0, 7);
+    if (lockedMonths.has(month)) locked.push({ punch, month });
+    else rows.push({ organizationId, personId, date, time, direction, source, deviceId });
   }
+  let created = 0;
+  for (let i = 0; i < rows.length; i += 2000) {
+    created += (await prisma.swipe.createMany({ data: rows.slice(i, i + 2000), skipDuplicates: true })).count;
+  }
+  return { created, duplicates: rows.length - created, locked };
+}
+
+// Import swipes from CSV text: "ID, date (YYYY-MM-DD), time (HH:MM), direction (IN/OUT)",
+// where the ID is a Biometric ID or employee code. A header line and blank lines
+// are skipped; direction accepts IN/OUT/I/O, or blank/AUTO to work it out.
+// An attlog.dat file from a reader's USB export is recognised and read too; its
+// in/out codes are used only when `useKeys` is set.
+export async function importSwipes(organizationId: string, text: string, useKeys = false) {
+  const matcher = await loadMatcher(organizationId);
+  const parsed: (NewPunch & { line: number })[] = [];
+  const skipped: { line: number; reason: string }[] = [];
+  const why = (id: string, reason: 'UNKNOWN' | 'AMBIGUOUS') =>
+    reason === 'UNKNOWN' ? `unknown employee "${id}"` : `"${id}" matches more than one employee`;
+
+  if (isAttlogFile(text)) {
+    const { punches, badLines } = parseAttlogFile(text);
+    for (const line of badLines) skipped.push({ line, reason: 'not a punch line' });
+    for (const p of punches) {
+      const m = matcher.forDevice(p.userId);
+      if ('reason' in m) { skipped.push({ line: p.line, reason: why(p.userId, m.reason) }); continue; }
+      parsed.push({ line: p.line, personId: m.personId, date: p.date, time: p.time, direction: directionFor(useKeys ? 'KEYS' : 'AUTO', p.code) });
+    }
+  } else {
+    const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+    lines.forEach((line, i) => {
+      const c = line.split(/[,\t;]/).map(x => x.trim());
+      if (i === 0 && /emp|code|date|time|direction|punch/i.test(line) && !/^\d{4}-\d{2}-\d{2}$/.test(c[1] || '')) return; // header
+      const [code, date, time, dirRaw] = c;
+      const m = matcher.forImport(code || '');
+      if ('reason' in m) { skipped.push({ line: i + 1, reason: why(code, m.reason) }); return; }
+      if (!isRealDate(date || '')) { skipped.push({ line: i + 1, reason: 'bad date (need YYYY-MM-DD)' }); return; }
+      if (!TIME.test(time || '')) { skipped.push({ line: i + 1, reason: 'bad time (need HH:MM)' }); return; }
+      const d = (dirRaw || '').toUpperCase();
+      const direction = d === 'IN' || d === 'I' ? 'IN' : d === 'OUT' || d === 'O' ? 'OUT' : d === '' || d === 'AUTO' ? 'AUTO' : '';
+      if (!direction) { skipped.push({ line: i + 1, reason: 'direction must be IN, OUT or blank' }); return; }
+      parsed.push({ line: i + 1, personId: m.personId, date, time, direction });
+    });
+  }
+
+  const { created, duplicates, locked } = await savePunches(organizationId, parsed, 'IMPORT');
+  for (const { punch, month } of locked) skipped.push({ line: punch.line, reason: `attendance for ${month} is finalised` });
+  skipped.sort((a, b) => a.line - b.line);
   return { created, duplicates, skipped };
 }
 

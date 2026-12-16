@@ -163,8 +163,8 @@ export const attendanceController = {
   async importSwipes(req: any, res: Response) {
     const orgId = req.user?.organizationId;
     const text = str(req.body.text);
-    if (!text.trim()) throw new AppError(400, 'Paste the swipe data (CSV)');
-    const result = await importSwipes(orgId, text);
+    if (!text.trim()) throw new AppError(400, 'Paste the swipe data or pick a file');
+    const result = await importSwipes(orgId, text, Boolean(req.body.useKeys));
     res.json(result);
   },
 

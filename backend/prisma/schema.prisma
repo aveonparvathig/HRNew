@@ -72,6 +72,7 @@ model Organization {
   proformaInvoices ProformaInvoice[]
   payrollRuns   PayrollRun[]
   workLocations WorkLocation[]
+  attendanceDevices AttendanceDevice[]
 
   @@map("organizations")
 }
@@ -1181,6 +1182,59 @@ model Swipe {
   @@index([organizationId, personId, date])
   @@index([organizationId, date])
   @@map("swipes")
+}
+
+// A fingerprint/face reader that sends its punches to /iclock itself (ADMS /
+// "Cloud Server" mode). The reader is known by its serial number; pushKey is a
+// secret typed into its server address, because the protocol has no login.
+model AttendanceDevice {
+  id               String    @id @default(cuid())
+  organizationId   String
+  name             String
+  serialNumber     String    @unique // upper case, unique across organizations
+  active           Boolean   @default(true)
+  // AUTO: worked out from the day's punches | KEYS: the reader's in/out key |
+  // IN / OUT: a reader at a door used one way only
+  directionMode    String    @default("AUTO")
+  pushKey          String
+  requireKey       Boolean   @default(true) // off for readers that can't take a path in the address
+  allowedIps       String[]  @default([]) // addresses or CIDR ranges; empty = any
+  utcOffsetMinutes Int       @default(330) // the reader's local time (330 = India)
+  setClock         Boolean   @default(true) // tell the reader its time zone when it connects
+  startDate        String    @default("") // "YYYY-MM-DD"; earlier punches are ignored
+  attlogStamp      String    @default("0") // the reader's own bookmark, handed back when it connects
+  lastSeenAt       DateTime?
+  lastSeenIp       String    @default("")
+  lastPunch        String    @default("") // "YYYY-MM-DD HH:MM", the reader's local time
+  lastRefusedAt    DateTime?
+  lastRefusedReason String  @default("") // INACTIVE | KEY | IP
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  heldPunches  HeldPunch[]
+
+  @@index([organizationId])
+  @@map("attendance_devices")
+}
+
+// A punch from a reader that could not be saved as a swipe, kept for HR.
+model HeldPunch {
+  id             String   @id @default(cuid())
+  organizationId String
+  deviceId       String
+  userId         String // the user ID on the reader
+  date           String // "YYYY-MM-DD"
+  time           String // "HH:MM"
+  direction      String // IN | OUT | AUTO
+  reason         String // UNKNOWN | AMBIGUOUS | LOCKED | CLOCK
+  createdAt      DateTime @default(now())
+
+  device AttendanceDevice @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+
+  @@unique([deviceId, userId, date, time, direction])
+  @@index([organizationId, userId])
+  @@map("held_punches")
 }
 
 // A processed attendance day (phase 7): the status derived from the roster,

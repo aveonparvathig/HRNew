@@ -1,0 +1,11 @@
+# Opens a plain-HTTP port for attendance readers that can't use HTTPS. Punches
+# and the device's secret cross the internet unencrypted on it, so add it only
+# when such a reader is in use, and allow only the office's address in the
+# server's firewall. See "Attendance devices" in DEPLOYMENT.md.
+#
+#   docker compose -p payslip-prod -f docker-compose.prod.yml \
+#     -f deploy/docker-compose.devices-http.yml --env-file .env.production up -d
+services:
+  caddy:
+    ports:
+      - "${DEVICE_HTTP_PORT:-8081}:8081"
