@@ -1167,9 +1167,9 @@ model Swipe {
   id             String   @id @default(cuid())
   organizationId String
   personId       String
-  date           String // "YYYY-MM-DD" (the date the punch is counted on)
+  date           String // "YYYY-MM-DD" (the calendar date it was made; see workDateOf)
   time           String // "HH:MM"
-  direction      String // IN | OUT
+  direction      String // IN | OUT | AUTO (worked out from the day's punches)
   source         String   @default("MANUAL") // MANUAL | IMPORT | DEVICE
   deviceId       String   @default("")
   note           String   @default("")
@@ -1177,6 +1177,7 @@ model Swipe {
 
   person Person @relation(fields: [personId], references: [id], onDelete: Cascade)
 
+  @@unique([organizationId, personId, date, time, direction])
   @@index([organizationId, personId, date])
   @@index([organizationId, date])
   @@map("swipes")

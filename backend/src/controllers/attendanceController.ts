@@ -6,7 +6,7 @@ import {
   getSwipeDays, addSwipe, deleteSwipe, importSwipes, swipeExceptions,
   processMonth, getMuster, overrideDay, finalisePeriod, reopenPeriod, periodStatus,
 } from '../services/attendance/attendanceService';
-import { ATTENDANCE_STATUSES } from '../services/attendanceCalc';
+import { ATTENDANCE_STATUSES, isRealDate } from '../services/attendanceCalc';
 import { sanitizeWeekOffRules, type WeekOffRule } from '../services/weekOff';
 
 const str = (v: any) => String(v ?? '');
@@ -145,7 +145,7 @@ export const attendanceController = {
     const b = req.body;
     const person = await prisma.person.findFirst({ where: { id: str(b.personId), organizationId: orgId, isEmployee: true } });
     if (!person) throw new AppError(400, 'Pick a valid employee');
-    if (!DATE.test(str(b.date))) throw new AppError(400, 'Pick a valid date');
+    if (!isRealDate(str(b.date))) throw new AppError(400, 'Pick a valid date');
     if (!TIME.test(str(b.time))) throw new AppError(400, 'Enter a valid time (HH:MM)');
     const direction = str(b.direction).toUpperCase();
     if (!['IN', 'OUT'].includes(direction)) throw new AppError(400, 'Direction must be IN or OUT');
