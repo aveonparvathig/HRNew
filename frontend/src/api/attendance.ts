@@ -14,8 +14,16 @@ export const attendanceAPI = {
   getSwipes: (personId: string, month?: string) => apiClient.get('/attendance/swipes', { params: { personId, ...(month ? { month } : {}) } }),
   addSwipe: (data: any) => apiClient.post('/attendance/swipes', data),
   deleteSwipe: (swipeId: string) => apiClient.delete(`/attendance/swipes/${swipeId}`),
-  importSwipes: (text: string) => apiClient.post('/attendance/swipes/import', { text }),
+  importSwipes: (text: string, useKeys: boolean) => apiClient.post('/attendance/swipes/import', { text, useKeys }),
   getExceptions: (month?: string) => apiClient.get('/attendance/exceptions', { params: month ? { month } : {} }),
+
+  getDevices: () => apiClient.get('/attendance/devices'),
+  saveDevice: (data: any) => data.id ? apiClient.put(`/attendance/devices/${data.id}`, data) : apiClient.post('/attendance/devices', data),
+  renewDeviceKey: (id: string) => apiClient.post(`/attendance/devices/${id}/new-key`, {}),
+  retryHeld: () => apiClient.post('/attendance/held-punches/retry', {}),
+  assignHeld: (userId: string, personId: string) => apiClient.post('/attendance/held-punches/assign', { userId, personId }),
+  dismissHeld: (h: { deviceId: string; userId: string; reason: string }) =>
+    apiClient.post('/attendance/held-punches/dismiss', { deviceId: h.deviceId, userId: h.userId, reason: h.reason }),
 
   getMuster: (month?: string) => apiClient.get('/attendance/muster', { params: month ? { month } : {} }),
   process: (month: string) => apiClient.post('/attendance/process', { month }),

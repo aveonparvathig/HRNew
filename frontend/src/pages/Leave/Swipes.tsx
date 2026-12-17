@@ -23,6 +23,7 @@ export default function Swipes() {
   const [form, setForm] = useState<any>({ date: '', time: '', direction: 'IN' });
   const [importOpen, setImportOpen] = useState(false);
   const [importText, setImportText] = useState('');
+  const [useKeys, setUseKeys] = useState(false);
   const [importResult, setImportResult] = useState<any>(null);
 
   useEffect(() => { attendanceAPI.getMeta().then(r => setMeta(r.data)).catch(() => {}); }, []);
@@ -59,7 +60,7 @@ export default function Swipes() {
 
   const runImport = async () => {
     try {
-      const res = await attendanceAPI.importSwipes(importText);
+      const res = await attendanceAPI.importSwipes(importText, useKeys);
       setImportResult(res.data);
       load();
     } catch (err: any) { toast.error(err.response?.data?.error || 'Import failed'); }
@@ -70,7 +71,7 @@ export default function Swipes() {
       <PageHeader title="Swipes" subtitle="Clock-in / clock-out punches. Add manually or import from a device file."
         actions={
           <>
-            <Button onClick={() => { setImportResult(null); setImportText(''); setImportOpen(true); }}>Import</Button>
+            <Button onClick={() => { setImportResult(null); setImportText(''); setUseKeys(false); setImportOpen(true); }}>Import</Button>
             {personId && <Button variant="accent" icon="plus" onClick={() => { setForm({ date: `${month}-01`, time: '', direction: 'IN' }); setAddOpen(true); }}>Add swipe</Button>}
           </>
         } />
@@ -145,11 +146,20 @@ export default function Swipes() {
 
       <Modal title="Import swipes" open={importOpen} onClose={() => setImportOpen(false)}>
         <p className="modal-lede">
-          Paste CSV rows: <code>employeeNo, date (YYYY-MM-DD), time (HH:MM), direction (IN/OUT)</code>. A header row is skipped.
+          Pick the <code>attlog.dat</code> file a device saves to USB, or paste CSV rows: <code>ID, date (YYYY-MM-DD), time (HH:MM), direction (IN/OUT)</code>.
+          The ID is the Biometric ID or employee code. A header row is skipped.
           Leave the direction blank to use each day's first punch as IN and its last as OUT.
         </p>
+        <div className="field mb-14">
+          <label htmlFor="la-swipe-file">File from the device</label>
+          <input id="la-swipe-file" className="input" type="file" accept=".dat,.txt,.csv"
+            onChange={e => { e.target.files?.[0]?.text().then(t => { setImportText(t); setImportResult(null); }).catch(() => toast.error('Could not read the file')); }} />
+        </div>
         <textarea className="input la-code-input" rows={7} aria-label="Swipe CSV rows" value={importText}
           onChange={e => setImportText(e.target.value)} placeholder={'EMP001,2026-10-05,09:02,IN\nEMP001,2026-10-05,18:10,OUT'} />
+        <div className="cluster la-checks">
+          <label className="la-check-label"><input type="checkbox" checked={useKeys} onChange={e => setUseKeys(e.target.checked)} /> Staff press IN or OUT on the device (attlog.dat only)</label>
+        </div>
         {importResult && (
           <div className="card la-import-result">
             <strong className="num">{importResult.created}</strong> swipe(s) imported{importResult.duplicates ? `, ${importResult.duplicates} already recorded` : ''}{importResult.skipped.length ? `, ${importResult.skipped.length} skipped` : ''}.

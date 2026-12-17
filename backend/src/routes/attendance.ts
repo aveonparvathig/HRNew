@@ -2,6 +2,7 @@ import { Router, Request, Response, NextFunction } from 'express';
 import { authMiddleware } from '../middleware/auth';
 import { requireModule, requireRole } from '../middleware/roles';
 import { attendanceController } from '../controllers/attendanceController';
+import { deviceController } from '../controllers/deviceController';
 
 const router = Router();
 
@@ -28,6 +29,14 @@ router.post('/swipes', hrOnly, asyncHandler((req, res) => attendanceController.a
 router.delete('/swipes/:swipeId', hrOnly, asyncHandler((req, res) => attendanceController.deleteSwipe(req, res)));
 router.post('/swipes/import', hrOnly, asyncHandler((req, res) => attendanceController.importSwipes(req, res)));
 router.get('/exceptions', hrOnly, asyncHandler((req, res) => attendanceController.exceptions(req, res)));
+
+router.get('/devices', hrOnly, asyncHandler((req, res) => deviceController.list(req, res)));
+router.post('/devices', hrOnly, asyncHandler((req, res) => deviceController.create(req, res)));
+router.put('/devices/:deviceId', hrOnly, asyncHandler((req, res) => deviceController.update(req, res)));
+router.post('/devices/:deviceId/new-key', hrOnly, asyncHandler((req, res) => deviceController.renewKey(req, res)));
+router.post('/held-punches/retry', hrOnly, asyncHandler((req, res) => deviceController.retryHeld(req, res)));
+router.post('/held-punches/assign', hrOnly, asyncHandler((req, res) => deviceController.assignHeld(req, res)));
+router.post('/held-punches/dismiss', hrOnly, asyncHandler((req, res) => deviceController.dismissHeld(req, res)));
 
 router.get('/muster', hrOnly, asyncHandler((req, res) => attendanceController.getMuster(req, res)));
 router.post('/process', hrOnly, asyncHandler((req, res) => attendanceController.process(req, res)));

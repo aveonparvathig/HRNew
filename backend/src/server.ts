@@ -15,12 +15,17 @@ import mastersRoutes from './routes/masters';
 import expenseRoutes from './routes/expenses';
 import leaveRoutes from './routes/leave';
 import attendanceRoutes from './routes/attendance';
+import iclockRoutes from './routes/iclock';
 import selfServiceRoutes from './routes/selfService';
 import platformRoutes from './routes/platform';
 import { seedPlatformOwner, seedPlans } from './services/platform';
 
 // Initialize Express app
 const app: Express = express();
+
+// Attendance readers. Ahead of the body parsers and CORS: they send plain text,
+// and have their own limits and error replies.
+app.use(['/iclock', '/d/:key/iclock'], iclockRoutes);
 
 // Middleware
 // Gzip responses — list payloads shrink ~80%, the biggest win on slow links

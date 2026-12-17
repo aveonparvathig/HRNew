@@ -6,7 +6,7 @@ and HTTPS is automatic once DNS points at the server.
 
 ```
 Internet ──► Caddy (:80/:443, auto-TLS)
-              ├── /api/* , /health ──► backend (Node/Express + Prisma)
+              ├── /api/* , /health , /iclock/* , /d/* ──► backend (Node/Express + Prisma)
               └── everything else ──► frontend (built React SPA)
                         backend ──► postgres (internal network only)
               backup ── nightly pg_dump ──► ./backups (14-day retention)
@@ -90,3 +90,32 @@ organization OWNER.
 
 Backups: nightly `pg_dump` gzip files land in `./backups`, pruned after 14
 days. Copy them off the server (cron + rclone/S3) for real disaster recovery.
+
+## 6. Attendance devices
+
+eSSL and ZKTeco readers with a Cloud Server (ADMS) menu send punches to the API
+by themselves. HR adds each one under Leave > Devices, which shows the address
+to type into it. The address is the **API's** host: the same domain with Caddy,
+the backend service's own domain when the two are hosted apart (Railway, Vercel).
+
+| Hosting | Device can use HTTPS | Device can only use HTTP |
+|---|---|---|
+| Docker + Caddy | Works at the normal address | Add `deploy/docker-compose.devices-http.yml`, then use `http://<your-domain>:8081` |
+| Railway | Works at the backend's domain | Does not work: Railway redirects HTTP to HTTPS and drops what was sent. Use a relay in the office (below) |
+
+**Relay for HTTP-only devices.** A small always-on machine in the office runs a
+reverse proxy that takes HTTP on the local network and passes it on over HTTPS.
+With Caddy: `caddy reverse-proxy --from http://:8081 --to https://<api-host> --change-host-header`.
+The device's server address is then that machine's.
+
+**What protects this route.** The protocol has no login. A device is accepted
+only with a registered serial number, the secret in its address, and (if set)
+from a listed internet address; calls are limited to 300 a minute per address.
+- The secret is part of the URL, so it appears in proxy access logs, and over
+  plain HTTP anyone on the path can read it and send false punches.
+- With the secret turned off for a device, the serial number is the only check.
+  List the office's address for that device.
+- The address list trusts `TRUST_PROXY`; set it to the real number of proxies.
+
+The server address with a secret was tested only with a simulated device
+(`cd backend && npm run test:devices`), not with real hardware.
