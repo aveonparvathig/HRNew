@@ -1,7 +1,7 @@
 import { prisma } from '../../config/database';
 import { AppError } from '../../middleware/errorHandler';
 import { settingsFor } from '../leave/leaveService';
-import { daySummary, dayStatus, monthTotals, type Punch } from '../attendanceCalc';
+import { addDays, daySummary, dayStatus, isRealDate, monthTotals, workDateOf, type Punch } from '../attendanceCalc';
 import { recomputeEntry } from '../payroll/arrears';
 import { buildWeekOffPredicate, sanitizeWeekOffRules, type WeekOffRule } from '../weekOff';
 
@@ -17,7 +17,6 @@ function effectiveOff(
   return { weekOffDays: settings.weekOffDays, weekOffRules: sanitizeWeekOffRules(settings.weekOffRules) };
 }
 
-const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
@@ -113,83 +112,150 @@ export async function clearAssignment(organizationId: string, personId: string, 
 }
 
 // --- Swipes (phase 6) -----------------------------------------------------
+// A swipe is stored on the calendar date it was made. Which day it counts
+// towards depends on the shift, so that is worked out when swipes are read.
 
-// One person's swipes for a month, grouped by date with a worked-time summary.
-export async function getSwipeDays(organizationId: string, personId: string, month: string) {
-  const [y, m] = month.split('-').map(Number);
-  const first = `${month}-01`;
-  const last = `${month}-${String(new Date(Date.UTC(y, m, 0)).getUTCDate()).padStart(2, '0')}`;
+// The shift in force for a person on a date (roster, else their default). Covers
+// the days either side of the range, which night shifts need.
+async function loadShiftLookup(organizationId: string, first: string, last: string, personId?: string) {
+  const who = personId ? { personId } : {};
+  const [shifts, assigns, profiles] = await Promise.all([
+    prisma.shift.findMany({ where: { organizationId } }),
+    prisma.shiftAssignment.findMany({ where: { organizationId, ...who, date: { gte: addDays(first, -1), lte: addDays(last, 1) } }, select: { personId: true, date: true, shiftId: true } }),
+    prisma.attendanceProfile.findMany({ where: { organizationId, ...who }, select: { personId: true, defaultShiftId: true } }),
+  ]);
+  const shiftById = new Map(shifts.map(s => [s.id, s]));
+  const assigned = new Map(assigns.map(a => [`${a.personId}|${a.date}`, a.shiftId]));
+  const defaults = new Map(profiles.map(p => [p.personId, p.defaultShiftId]));
+  return (pid: string) => (date: string) => {
+    const id = assigned.get(`${pid}|${date}`) || defaults.get(pid);
+    return (id && shiftById.get(id)) || null;
+  };
+}
+type ShiftLookup = Awaited<ReturnType<typeof loadShiftLookup>>;
+
+// Swipes counting towards the days first..last, each tagged with its work date.
+async function loadWorkSwipes(organizationId: string, first: string, last: string, shiftFor: ShiftLookup, personId?: string) {
   const swipes = await prisma.swipe.findMany({
-    where: { organizationId, personId, date: { gte: first, lte: last } },
+    where: { organizationId, ...(personId ? { personId } : {}), date: { gte: first, lte: addDays(last, 1) } },
     orderBy: [{ date: 'asc' }, { time: 'asc' }],
+    include: { person: { select: { name: true } } },
   });
-  const byDate: Record<string, any[]> = {};
-  for (const s of swipes) (byDate[s.date] = byDate[s.date] || []).push(s);
-  const days = Object.entries(byDate).map(([date, list]) => ({
+  return swipes
+    .map(s => {
+      const workDate = workDateOf(s.date, s.time, shiftFor(s.personId));
+      return { ...s, workDate, nextDay: workDate !== s.date };
+    })
+    .filter(s => s.workDate >= first && s.workDate <= last);
+}
+
+const toPunch = (s: { time: string; direction: string; nextDay: boolean }): Punch =>
+  ({ time: s.time, direction: s.direction, nextDay: s.nextDay });
+
+// Swipes can't change in a finalised month. The month that matters is the one
+// the punch counts towards: a night shift's OUT on the 1st belongs to the last.
+async function assertSwipeOpen(organizationId: string, personId: string, date: string, time: string) {
+  const shiftFor = await loadShiftLookup(organizationId, date, date, personId);
+  const month = workDateOf(date, time, shiftFor(personId)).slice(0, 7);
+  if (await periodStatus(organizationId, month) === 'FINALISED') {
+    throw new AppError(400, `Attendance for ${month} is finalised. Reopen it to make changes.`);
+  }
+}
+
+// One person's swipes for a month, grouped by work date with a worked-time summary.
+export async function getSwipeDays(organizationId: string, personId: string, month: string) {
+  const { first, last } = monthRange(month);
+  const shiftFor = await loadShiftLookup(organizationId, first, last, personId);
+  const swipes = await loadWorkSwipes(organizationId, first, last, shiftFor, personId);
+  const byDate: Record<string, typeof swipes> = {};
+  for (const s of swipes) (byDate[s.workDate] = byDate[s.workDate] || []).push(s);
+  const days = Object.entries(byDate).sort(([a], [b]) => a.localeCompare(b)).map(([date, list]) => ({
     date,
-    swipes: list.map(s => ({ id: s.id, time: s.time, direction: s.direction, source: s.source })),
-    summary: daySummary(list.map(s => ({ time: s.time, direction: s.direction } as Punch))),
+    swipes: list.map(s => ({ id: s.id, time: s.time, direction: s.direction, source: s.source, nextDay: s.nextDay })),
+    summary: daySummary(list.map(toPunch)),
   }));
   return { month, days };
 }
 
 export async function addSwipe(organizationId: string, personId: string, date: string, time: string, direction: string, source = 'MANUAL', note = '') {
-  return prisma.swipe.create({ data: { organizationId, personId, date, time, direction, source, note } });
+  await assertSwipeOpen(organizationId, personId, date, time);
+  try {
+    return await prisma.swipe.create({ data: { organizationId, personId, date, time, direction, source, note } });
+  } catch (err: any) {
+    if (err?.code === 'P2002') throw new AppError(409, 'This swipe is already recorded');
+    throw err;
+  }
 }
 
 export async function deleteSwipe(organizationId: string, swipeId: string) {
   const s = await prisma.swipe.findFirst({ where: { id: swipeId, organizationId } });
   if (!s) return false;
+  await assertSwipeOpen(organizationId, s.personId, s.date, s.time);
   await prisma.swipe.delete({ where: { id: s.id } });
   return true;
 }
 
 // Import swipes from CSV text: "empNo, date (YYYY-MM-DD), time (HH:MM), direction (IN/OUT)".
-// A header line and blank lines are skipped; direction accepts IN/OUT/I/O.
+// A header line and blank lines are skipped; direction accepts IN/OUT/I/O, or
+// blank/AUTO to work it out. Swipes already on record are counted, not repeated.
 export async function importSwipes(organizationId: string, text: string) {
   const people = await prisma.person.findMany({
     where: { organizationId, kind: 'CANDIDATE', isEmployee: true }, select: { id: true, employeeNo: true },
   });
   const byCode = new Map(people.filter(p => p.employeeNo).map(p => [p.employeeNo.trim().toLowerCase(), p.id]));
   const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
-  const rows: any[] = [];
+  const parsed: { line: number; personId: string; date: string; time: string; direction: string }[] = [];
   const skipped: { line: number; reason: string }[] = [];
   lines.forEach((line, i) => {
     const c = line.split(/[,\t;]/).map(x => x.trim());
-    if (i === 0 && /emp|code|date|time|direction|punch/i.test(line) && !DATE.test(c[1] || '')) return; // header
+    if (i === 0 && /emp|code|date|time|direction|punch/i.test(line) && !/^\d{4}-\d{2}-\d{2}$/.test(c[1] || '')) return; // header
     const [code, date, time, dirRaw] = c;
     const personId = byCode.get((code || '').toLowerCase());
     if (!personId) { skipped.push({ line: i + 1, reason: `unknown employee "${code}"` }); return; }
-    if (!DATE.test(date)) { skipped.push({ line: i + 1, reason: 'bad date (need YYYY-MM-DD)' }); return; }
-    if (!TIME.test(time)) { skipped.push({ line: i + 1, reason: 'bad time (need HH:MM)' }); return; }
+    if (!isRealDate(date || '')) { skipped.push({ line: i + 1, reason: 'bad date (need YYYY-MM-DD)' }); return; }
+    if (!TIME.test(time || '')) { skipped.push({ line: i + 1, reason: 'bad time (need HH:MM)' }); return; }
     const d = (dirRaw || '').toUpperCase();
-    const direction = d === 'IN' || d === 'I' ? 'IN' : d === 'OUT' || d === 'O' ? 'OUT' : '';
-    if (!direction) { skipped.push({ line: i + 1, reason: 'direction must be IN or OUT' }); return; }
-    rows.push({ organizationId, personId, date, time, direction, source: 'IMPORT' });
+    const direction = d === 'IN' || d === 'I' ? 'IN' : d === 'OUT' || d === 'O' ? 'OUT' : d === '' || d === 'AUTO' ? 'AUTO' : '';
+    if (!direction) { skipped.push({ line: i + 1, reason: 'direction must be IN, OUT or blank' }); return; }
+    parsed.push({ line: i + 1, personId, date, time, direction });
   });
-  if (rows.length) await prisma.swipe.createMany({ data: rows });
-  return { created: rows.length, skipped };
+
+  let created = 0, duplicates = 0;
+  if (parsed.length) {
+    const dates = parsed.map(r => r.date).sort();
+    const [shiftFor, locked] = await Promise.all([
+      loadShiftLookup(organizationId, dates[0], dates[dates.length - 1]),
+      prisma.attendancePeriod.findMany({ where: { organizationId, status: 'FINALISED' }, select: { month: true } }),
+    ]);
+    const lockedMonths = new Set(locked.map(p => p.month));
+    const rows: any[] = [];
+    for (const { line, ...r } of parsed) {
+      const month = workDateOf(r.date, r.time, shiftFor(r.personId)).slice(0, 7);
+      if (lockedMonths.has(month)) { skipped.push({ line, reason: `attendance for ${month} is finalised` }); continue; }
+      rows.push({ organizationId, ...r, source: 'IMPORT' });
+    }
+    if (rows.length) created = (await prisma.swipe.createMany({ data: rows, skipDuplicates: true })).count;
+    duplicates = rows.length - created;
+    skipped.sort((a, b) => a.line - b.line);
+  }
+  return { created, duplicates, skipped };
 }
 
 // Days this month with punches that don't pair up cleanly (attendance exceptions).
 export async function swipeExceptions(organizationId: string, month: string) {
-  const [y, m] = month.split('-').map(Number);
-  const first = `${month}-01`;
-  const last = `${month}-${String(new Date(Date.UTC(y, m, 0)).getUTCDate()).padStart(2, '0')}`;
-  const swipes = await prisma.swipe.findMany({
-    where: { organizationId, date: { gte: first, lte: last } },
-    include: { person: { select: { name: true, employeeNo: true } } },
-    orderBy: [{ date: 'asc' }, { time: 'asc' }],
-  });
+  const { first, last } = monthRange(month);
+  const shiftFor = await loadShiftLookup(organizationId, first, last);
+  const swipes = await loadWorkSwipes(organizationId, first, last, shiftFor);
   const byKey: Record<string, { personId: string; name: string; date: string; list: Punch[] }> = {};
   for (const s of swipes) {
-    const key = `${s.personId}|${s.date}`;
-    if (!byKey[key]) byKey[key] = { personId: s.personId, name: s.person.name, date: s.date, list: [] };
-    byKey[key].list.push({ time: s.time, direction: s.direction });
+    const key = `${s.personId}|${s.workDate}`;
+    if (!byKey[key]) byKey[key] = { personId: s.personId, name: s.person.name, date: s.workDate, list: [] };
+    byKey[key].list.push(toPunch(s));
   }
   const exceptions = Object.values(byKey)
     .map(e => ({ ...e, summary: daySummary(e.list) }))
     .filter(e => !e.summary.complete)
+    .sort((a, b) => a.date.localeCompare(b.date))
     .map(e => ({ personId: e.personId, name: e.name, date: e.date, punches: e.list.length, firstIn: e.summary.firstIn, lastOut: e.summary.lastOut }));
   return { month, exceptions };
 }
@@ -205,27 +271,24 @@ export async function periodStatus(organizationId: string, month: string): Promi
 // preserving manual overrides. Idempotent.
 export async function processMonth(organizationId: string, month: string) {
   const { first, last, dates } = monthRange(month);
-  const [employees, shifts, settings, holidays, assigns, swipes, leaves, overrides] = await Promise.all([
+  const shiftFor = await loadShiftLookup(organizationId, first, last);
+  const [employees, settings, holidays, swipes, leaves, overrides] = await Promise.all([
     prisma.person.findMany({
       where: { organizationId, kind: 'CANDIDATE', isEmployee: true, employmentStatus: { notIn: ['RESIGNED', 'TERMINATED'] } },
-      select: { id: true, workLocationId: true, attendanceProfile: { select: { defaultShiftId: true, weekOffDays: true, weekOffRules: true } } },
+      select: { id: true, workLocationId: true, attendanceProfile: { select: { weekOffDays: true, weekOffRules: true } } },
     }),
-    prisma.shift.findMany({ where: { organizationId } }),
     settingsFor(organizationId),
     prisma.holiday.findMany({ where: { organizationId, date: { gte: first, lte: last } }, select: { date: true, workLocationId: true } }),
-    prisma.shiftAssignment.findMany({ where: { organizationId, date: { gte: first, lte: last } }, select: { personId: true, date: true, shiftId: true } }),
-    prisma.swipe.findMany({ where: { organizationId, date: { gte: first, lte: last } }, orderBy: [{ date: 'asc' }, { time: 'asc' }], select: { personId: true, date: true, time: true, direction: true } }),
+    loadWorkSwipes(organizationId, first, last, shiftFor),
     prisma.leaveRequest.findMany({ where: { organizationId, status: 'APPROVED', startDate: { lte: last }, endDate: { gte: first }, leaveType: { is: {} } }, select: { personId: true, startDate: true, endDate: true, leaveType: { select: { paid: true } } } }),
     prisma.attendanceDay.findMany({ where: { organizationId, date: { gte: first, lte: last }, source: 'OVERRIDE' }, select: { personId: true, date: true } }),
   ]);
 
-  const shiftById = new Map(shifts.map(s => [s.id, s]));
   const allHol = new Set(holidays.filter(h => !h.workLocationId).map(h => h.date));
   const locHol = new Map<string, Set<string>>();
   for (const h of holidays) if (h.workLocationId) (locHol.get(h.workLocationId) || locHol.set(h.workLocationId, new Set()).get(h.workLocationId)!).add(h.date);
-  const assignBy = new Map(assigns.map(a => [`${a.personId}|${a.date}`, a.shiftId]));
   const punchesBy: Record<string, Punch[]> = {};
-  for (const s of swipes) (punchesBy[`${s.personId}|${s.date}`] = punchesBy[`${s.personId}|${s.date}`] || []).push({ time: s.time, direction: s.direction });
+  for (const s of swipes) (punchesBy[`${s.personId}|${s.workDate}`] = punchesBy[`${s.personId}|${s.workDate}`] || []).push(toPunch(s));
   const leaveBy: Record<string, 'PAID' | 'UNPAID'> = {};
   for (const lv of leaves) for (const d of dates) if (d >= lv.startDate && d <= lv.endDate) {
     const kind = lv.leaveType?.paid ? 'PAID' : 'UNPAID';
@@ -239,8 +302,7 @@ export async function processMonth(organizationId: string, month: string) {
     const isWeekOff = buildWeekOffPredicate(off.weekOffDays, off.weekOffRules);
     for (const date of dates) {
       if (overridden.has(`${e.id}|${date}`)) continue;
-      const shiftId = assignBy.get(`${e.id}|${date}`) || e.attendanceProfile?.defaultShiftId || null;
-      const shift = shiftId ? shiftById.get(shiftId) : null;
+      const shift = shiftFor(e.id)(date);
       const punches = punchesBy[`${e.id}|${date}`] || [];
       const worked = daySummary(punches).workedMinutes;
       const status = dayStatus({
@@ -295,7 +357,8 @@ export async function overrideDay(organizationId: string, personId: string, date
 // Finalise the month: lock it and push present/LOP days into its DRAFT payroll
 // run. attendanceLopDays stays apart from leaveLopDays so neither double-counts.
 export async function finalisePeriod(organizationId: string, month: string) {
-  await processMonth(organizationId, month);
+  // Already finalised: send the locked days to payroll again, don't recompute them.
+  if (await periodStatus(organizationId, month) !== 'FINALISED') await processMonth(organizationId, month);
   await prisma.attendancePeriod.upsert({
     where: { organizationId_month: { organizationId, month } },
     create: { organizationId, month, status: 'FINALISED', finalisedAt: new Date() },

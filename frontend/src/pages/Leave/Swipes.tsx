@@ -8,6 +8,8 @@ import { formatDate } from '../../utils/format';
 
 const thisMonth = new Date().toISOString().slice(0, 7);
 const hhmm = (mins: number) => `${Math.floor(mins / 60)}h ${String(mins % 60).padStart(2, '0')}m`;
+const DIRECTION: Record<string, string> = { IN: 'IN', OUT: 'OUT', AUTO: 'IN/OUT not stated' };
+const ARROW: Record<string, string> = { IN: '↓', OUT: '↑', AUTO: '↕' };
 
 export default function Swipes() {
   const [meta, setMeta] = useState<any>({ employees: [] });
@@ -106,10 +108,10 @@ export default function Swipes() {
                       <div className="cluster la-gap-4">
                         {d.swipes.map((s: any) => (
                           <button type="button" key={s.id} className={`badge la-swipe-chip ${s.direction === 'IN' ? 'badge-success' : 'badge-neutral'}`}
-                            title={`${s.direction} · ${s.source} — click to remove`}
-                            aria-label={`${s.time} ${s.direction}, remove`}
+                            title={`${DIRECTION[s.direction] || s.direction}${s.nextDay ? ' · next day' : ''} · ${s.source} — click to remove`}
+                            aria-label={`${s.time}${s.nextDay ? ' next day' : ''} ${DIRECTION[s.direction] || s.direction}, remove`}
                             onClick={() => removeSwipe(s.id)}>
-                            {s.time} <span aria-hidden="true">{s.direction === 'IN' ? '↓' : '↑'}</span>
+                            {s.time}{s.nextDay && ' +1'} <span aria-hidden="true">{ARROW[s.direction] || ''}</span>
                           </button>
                         ))}
                       </div>
@@ -127,6 +129,7 @@ export default function Swipes() {
       </div>
 
       <Modal title="Add swipe" open={addOpen} onClose={() => setAddOpen(false)}>
+        <p className="modal-lede">Use the actual date of the punch. A night shift's morning OUT is counted on the day the shift started.</p>
         <form onSubmit={addSwipe}>
           <div className="form-grid mb-14">
             <div className="field"><label htmlFor="la-swipe-date">Date *</label><input id="la-swipe-date" className="input" type="date" required value={form.date} onChange={e => setForm({ ...form, date: e.target.value })} /></div>
@@ -143,12 +146,13 @@ export default function Swipes() {
       <Modal title="Import swipes" open={importOpen} onClose={() => setImportOpen(false)}>
         <p className="modal-lede">
           Paste CSV rows: <code>employeeNo, date (YYYY-MM-DD), time (HH:MM), direction (IN/OUT)</code>. A header row is skipped.
+          Leave the direction blank to use each day's first punch as IN and its last as OUT.
         </p>
         <textarea className="input la-code-input" rows={7} aria-label="Swipe CSV rows" value={importText}
           onChange={e => setImportText(e.target.value)} placeholder={'EMP001,2026-10-05,09:02,IN\nEMP001,2026-10-05,18:10,OUT'} />
         {importResult && (
           <div className="card la-import-result">
-            <strong className="num">{importResult.created}</strong> swipe(s) imported{importResult.skipped.length ? `, ${importResult.skipped.length} skipped` : ''}.
+            <strong className="num">{importResult.created}</strong> swipe(s) imported{importResult.duplicates ? `, ${importResult.duplicates} already recorded` : ''}{importResult.skipped.length ? `, ${importResult.skipped.length} skipped` : ''}.
             {importResult.skipped.slice(0, 4).map((s: any, i: number) => <div key={i} className="text-sm-muted">Line {s.line}: {s.reason}</div>)}
           </div>
         )}
