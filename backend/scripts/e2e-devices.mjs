@@ -160,6 +160,108 @@ try {
   check('stored with those directions', await swipes({ date: '2026-10-10' }), ['2026-10-10 09:01 IN IMPORT', '2026-10-10 18:01 OUT IMPORT']);
   check('CSV takes the Biometric ID or the code', (await api('POST', '/swipes/import', { text: '7,2026-10-11,09:00,IN\nEMP001,2026-10-11,18:00,OUT' })).body, { created: 2, duplicates: 0, skipped: [] });
 
+  // Users on the reader
+  const put = extra => api('PUT', `/devices/${device.id}`, { ...device, ...extra });
+  const usersPage = async (token = hr) => (await api('GET', '/device-users', null, token)).body;
+  const row = async pin => (await usersPage()).users.find(u => u.pin === pin);
+  const poll = () => call('GET', `${base}/getrequest?${SN}`);
+  const upload = (body, table = 'OPERLOG') => call('POST', `${base}/cdata?${SN}&table=${table}&Stamp=9`, body);
+  const answer = body => call('POST', `${base}/devicecmd?${SN}`, body);
+  const pick = { deviceIds: [device.id] };
+  const divya = await person('Divya', { employeeNo: 'EMP004' });
+  const eshan = await person('Eshan', { employeeNo: 'EMP005', biometricId: '12' });
+  check('user records are ignored until HR switches it on', [await db.deviceUser.count(), (await poll()).text], [0, 'OK']);
+  check('and nothing can be sent', (await api('POST', '/device-users/send', { personIds: [asha.id], ...pick })).body.skipped[0].reason, 'managing users is switched off for this reader');
+  check('an employee cannot see reader users', (await api('GET', '/device-users', null, emp)).status, 403);
+  await put({ syncUsers: true });
+  check('switched on, the reader is asked for user records too', /\nTransFlag=1101100000\n/.test((await call('GET', `${base}/cdata?${SN}&options=all`)).text), true);
+  check('and for its whole list', (await poll()).text, 'C:1:DATA QUERY USERINFO\n');
+  check('a command is handed out once', (await poll()).text, 'OK');
+  check('nothing is sent to a reader whose users are not read yet', (await api('POST', '/device-users/send', { personIds: [asha.id], ...pick })).body.skipped[0].reason, 'its users have not been read yet');
+  const list = 'USER PIN=1\tName=Boss\tPri=14\tPasswd=9911\tCard=\nUSER PIN=7\tName=Asha\tPri=0\tPasswd=\tCard=\nUSER PIN=0008\tName=Bala Old\tPri=0\nUSER PIN=55\tName=Chitra K\tPri=0\tPasswd=12\nUSER PIN=300\tName=Stranger\tPri=0\nFP PIN=7\tFID=0\tSize=4\tValid=1\tTMP=AAAABBBB\n';
+  check('the reader lists its users', [(await upload(list)).text, (await answer('ID=1&Return=0&CMD=DATA')).text, await db.deviceUser.count()], ['OK', 'OK', 5]);
+  const seen = await usersPage();
+  check('each is matched to an employee the way punches are', seen.users.map(u => [u.pin, u.person?.name ?? null, u.on.length, u.on.some(o => o.nameDiffers), u.on.some(o => o.admin)]),
+    [['1', null, 1, false, true], ['7', 'Asha', 1, false, false], ['0008', 'Bala', 1, true, false], ['12', 'Eshan', 0, false, false], ['55', 'Chitra', 1, true, false], ['300', null, 1, false, false], ['EMP004', 'Divya', 0, false, false]]);
+  check('the list is marked as read', [!!seen.devices[0].usersReadAt, seen.commands.length], [true, 0]);
+  check('another organization sees none of it', await usersPage(otherHr), { devices: [], users: [], commands: [], noId: 0 });
+  check('nor can it send to this reader', (await api('POST', '/device-users/send', { personIds: [asha.id], ...pick }, otherHr)).status, 400);
+
+  const sent1 = (await api('POST', '/device-users/send', { personIds: [asha.id, bala.id, chitra.id, divya.id, eshan.id], ...pick })).body;
+  check('HR sends employees: new and renamed go, the rest are explained', [sent1.queued, sent1.same, sent1.skipped.map(k => [k.who, k.reason])],
+    [2, 1, [['Chitra', 'has a password on the reader; rename them there'], ['Divya', 'ID EMP004 is not digits only (9 at most); give them a Biometric ID']]]);
+  check('the reader collects them, with the ID as it has it', (await poll()).text, 'C:2:DATA UPDATE USERINFO PIN=0008\tName=Bala\tPri=0\nC:3:DATA UPDATE USERINFO PIN=12\tName=Eshan\tPri=0\n');
+  check('our record waits for the reader to confirm', [(await row('0008')).on[0].name, (await usersPage()).commands.map(c => c.status)], ['Bala Old', ['SENT', 'SENT']]);
+  await answer('ID=2&Return=0&CMD=DATA\nID=3&Return=-1&CMD=DATA\n');
+  check('done ones are recorded, failed ones are shown', [(await row('0008')).on[0].name, (await row('12')).on.length, (await usersPage()).commands.map(c => [c.kind, c.pin, c.status, c.returnCode, c.createdBy])],
+    ['Bala', 0, [['USER', '12', 'FAILED', -1, 'hr@e2e.test']]]);
+  const failedCmd = (await usersPage()).commands[0];
+  check('another organization cannot retry it', (await api('POST', '/device-commands/retry', { ids: [failedCmd.id] }, otherHr)).body, { queued: 0 });
+  await api('POST', '/device-commands/retry', { ids: [failedCmd.id] });
+  check('HR tries again', (await poll()).text, 'C:4:DATA UPDATE USERINFO PIN=12\tName=Eshan\tPri=0\n');
+  await answer('ID=4&Return=0&CMD=DATA');
+  check('and it lands', [(await row('12')).on.map(o => o.name), (await usersPage()).commands], [['Eshan'], []]);
+  check('an answer for a command never sent changes nothing', [(await answer('ID=999&Return=0&CMD=DATA\nID=4&Return=0&CMD=DATA')).text, await db.deviceUser.count()], ['OK', 6]);
+
+  await db.person.update({ where: { id: chitra.id }, data: { employmentStatus: 'RESIGNED' } });
+  check('someone who left is shown as such', (await row('55')).person, { id: chitra.id, name: 'Chitra', employeeNo: 'EMP003', left: true });
+  check('and cannot be sent', (await api('POST', '/device-users/send', { personIds: [chitra.id], ...pick })).body, { queued: 0, same: 0, skipped: [{ who: 'Chitra', device: 'Main gate', reason: 'has left the company' }] });
+  const gone = (await api('POST', '/device-users/remove', { pins: ['1', '55', '300', '7'], ...pick })).body;
+  check('HR removes users; the reader administrator is refused', gone, { queued: 3, skipped: [{ who: 'Boss', device: 'Main gate', reason: 'is an administrator on the reader; remove them there' }] });
+  const forAsha = (await usersPage()).commands.find(c => c.pin === '7');
+  check('one can be cancelled before the reader collects it', (await api('POST', '/device-commands/cancel', { ids: [forAsha.id] })).body, { cancelled: 1 });
+  check('the reader gets the rest', (await poll()).text, 'C:6:DATA DELETE USERINFO PIN=55\nC:7:DATA DELETE USERINFO PIN=300\n');
+  await answer('ID=6&Return=0&CMD=DATA\nID=7&Return=0&CMD=DATA');
+  check('they are gone from it; punches already recorded stay', [(await usersPage()).users.map(u => u.pin), (await swipes({ personId: chitra.id })).length], [['1', '7', '0008', '12', 'EMP004'], 2]);
+
+  // A reader that is off, or never answers
+  await api('POST', '/device-users/refresh', pick);
+  check('asking twice queues one', (await api('POST', '/device-users/refresh', pick)).body, { queued: 0 });
+  const queryLine = 'C:8:DATA QUERY USERINFO\n';
+  const ago = minutes => new Date(Date.now() - minutes * 60000);
+  check('it waits for the reader', [(await poll()).text, (await poll()).text], [queryLine, 'OK']);
+  await db.deviceCommand.updateMany({ where: { deviceId: device.id, status: 'SENT' }, data: { sentAt: ago(6) } });
+  check('with no answer it is handed out again', [(await poll()).text, (await db.deviceCommand.findFirst({ where: { deviceId: device.id, seq: 8 } })).attempts], [queryLine, 2]);
+  await db.deviceCommand.updateMany({ where: { deviceId: device.id, status: 'SENT' }, data: { sentAt: ago(6), attempts: 5 } });
+  check('and after five tries it is given up', [(await poll()).text, (await usersPage()).commands.map(c => [c.kind, c.status, c.returnCode])], ['OK', [['QUERY', 'FAILED', null]]]);
+  await api('POST', '/device-commands/cancel', { ids: (await usersPage()).commands.map(c => c.id) });
+  await api('POST', '/device-users/refresh', pick);
+  await poll();
+  await upload('USER PIN=1\tName=Boss\tPri=14\tPasswd=9911\nUSER PIN=7\tName=Asha\tPri=0\nUSER PIN=300\tName=Stranger\tPri=0\n');
+  await answer('ID=9&Return=0&CMD=DATA');
+  check('a fresh list drops users deleted at the reader', (await usersPage()).users.filter(u => u.on.length).map(u => u.pin), ['1', '7', '300']);
+  await api('POST', '/device-users/refresh', pick);
+  await poll();
+  await answer('ID=10&Return=0&CMD=DATA');
+  check('a list with nobody in it is not believed', await db.deviceUser.count(), 3);
+
+  check('HR says who an unknown ID is', [(await api('POST', '/device-users/link', { pin: '300', personId: divya.id })).status, (await db.person.findUnique({ where: { id: divya.id } })).biometricId, (await row('300')).person.name], [200, '300', 'Divya']);
+  check('but not when they already have another ID', (await api('POST', '/device-users/link', { pin: '1', personId: asha.id })).status, 409);
+
+  // Recording what a reader says
+  const template = 'TEMPLATE'.repeat(120);
+  check('another organization cannot record', (await api('POST', `/devices/${device.id}/trace`, { on: true }, otherHr)).status, 404);
+  check('nothing is kept unless HR records', (await api('GET', `/devices/${device.id}/trace`)).body, { recordingUntil: null, lines: [] });
+  await api('POST', `/devices/${device.id}/trace`, { on: true });
+  await upload(`USER PIN=7\tName=Asha\tPri=0\tPasswd=4321\nFP PIN=7\tFID=1\tSize=960\tValid=1\tTMP=${template}\n`);
+  await upload(`BIODATA Pin=7\tNo=0\tType=9\tTmp=${template}\n`, 'BIODATA');
+  await call('GET', `${base}/getrequest?${SN}&INFO=Ver%208.0.4,5,12,340,10.0.0.9,10,7,12,1`);
+  const traced = (await api('GET', `/devices/${device.id}/trace`)).body;
+  const tracedText = JSON.stringify(traced);
+  check('what it says is kept for HR to read', [!!traced.recordingUntil, traced.lines.map(l => l.text.split('\t')[0].split('?')[0])],
+    [true, ['POST /cdata', 'USER PIN=7', 'FP PIN=7', 'POST /cdata', 'BIODATA Pin=7', 'GET /getrequest']]);
+  check('without passwords, fingerprints, the serial number or the secret', [tracedText.includes('4321'), tracedText.includes('TEMPLATETEMPLATE'), tracedText.includes('CKUH123456'), tracedText.includes(device.pushKey), tracedText.includes('Passwd=***')], [false, false, false, false, true]);
+  await api('POST', `/devices/${device.id}/trace`, { on: false });
+  await upload('USER PIN=7\tName=Asha\tPri=0\n');
+  check('stopping stops it', (await api('GET', `/devices/${device.id}/trace`)).body.lines.length, traced.lines.length);
+  const stored = JSON.stringify([await db.deviceUser.findMany(), await db.deviceCommand.findMany(), (await usersPage())]);
+  check('no password or fingerprint is stored or shown anywhere', [stored.includes('9911'), stored.includes('4321'), stored.includes('AAAABBBB'), stored.includes('TEMPLATE')], [false, false, false, false]);
+
+  await api('POST', '/device-users/remove', { pins: ['300'], ...pick });
+  await put({ syncUsers: false });
+  check('switched off, what was waiting is dropped and uploads are ignored again', [(await poll()).text, (await upload('USER PIN=77\tName=Late\n')).text, await db.deviceUser.count({ where: { pin: '77' } }), (await usersPage()).commands.length], ['OK', 'OK', 0, 0]);
+  check('punches still arrive', [(await push('7\t2026-10-14 09:00:00\t0\t1\n', '106')).text, await swipes({ date: '2026-10-14' })], ['OK', ['2026-10-14 09:00 AUTO DEVICE']]);
+
   // Settings
   const save = extra => api('PUT', `/devices/${device.id}`, { ...device, ...extra });
   await save({ directionMode: 'KEYS' });

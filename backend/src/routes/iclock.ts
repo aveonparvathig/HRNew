@@ -3,7 +3,9 @@ import { randomUUID } from 'crypto';
 import type { AttendanceDevice } from '@prisma/client';
 import { rateLimit } from '../middleware/rateLimit';
 import { admitDevice, recordAttlog } from '../services/attendance/deviceService';
+import { commandResults, nextCommands, recordUsers, trace, tracing } from '../services/attendance/deviceUserService';
 import { handshakeReply } from '../services/attendance/punchFormat';
+import { commandReply } from '../services/attendance/userFormat';
 
 // What eSSL / ZKTeco readers call in ADMS ("Cloud Server") mode. Readers can't
 // log in, so there is no JWT here: see admitDevice. Replies are plain text, and
@@ -43,29 +45,72 @@ const discard = (req: Request, res: Response) => {
   req.resume();
 };
 
-router.get(at('/cdata'), (req: DeviceRequest, res) => { say(res, 200, handshakeReply(req.device!)); });
+// What the reader asked, without its serial number: kept only while HR is
+// recording, to check a model's own wording.
+const asked = (req: Request) => {
+  const q = new URLSearchParams(req.originalUrl.split('?')[1] ?? '');
+  q.delete('SN');
+  const text = [...q].map(([k, v]) => `${k}=${v}`).join('&');
+  return `${req.method} ${req.path}${text ? `?${text}` : ''}`;
+};
 
-router.post(at('/cdata'), (req, res, next) => {
-  // Punches are table=ATTLOG; the oldest firmware sends only a Stamp. All else
-  // (users, fingerprint and face templates, photos, logs) is thrown away unread.
-  const table = one(req.query.table).toUpperCase();
-  if (table === 'ATTLOG' || (!table && req.query.Stamp !== undefined)) return next();
-  discard(req, res);
-}, express.raw({ type: () => true, limit: MAX_PUNCH_BODY }), (req: DeviceRequest, res, next) => {
-  const body = Buffer.isBuffer(req.body) ? req.body.toString('utf8') : '';
-  recordAttlog(req.device!, body, one(req.query.Stamp))
-    .then(r => {
-      if (r.badLines) console.warn(`Device ${req.device!.serialNumber}: ${r.badLines} line(s) were not punches and were left out`);
-      say(res, 200, 'OK');
-    })
-    .catch(next);
+router.get(at('/cdata'), (req: DeviceRequest, res, next) => {
+  const reply = handshakeReply(req.device!);
+  trace(req.device!, 'IN', asked(req)).then(() => trace(req.device!, 'OUT', reply)).then(() => say(res, 200, reply)).catch(next);
 });
 
-// We never send commands, so there is never anything to fetch or report.
-router.get(at('/getrequest'), (_req, res) => { say(res, 200, 'OK'); });
+// User records come under these names; photos under others.
+const USER_TABLES = new Set(['OPERLOG', 'USERINFO', 'USER', 'TABLEDATA']);
+const PHOTO_TABLES = new Set(['ATTPHOTO', 'USERPIC', 'BIOPHOTO', 'FPIMAG']);
+interface UploadRequest extends DeviceRequest { upload?: 'PUNCHES' | 'USERS' | 'TRACE' }
+
+router.post(at('/cdata'), (req: UploadRequest, res, next) => {
+  // Punches are table=ATTLOG; the oldest firmware sends only a Stamp. User
+  // records are read when the reader's users are managed from here. All else
+  // (fingerprint and face templates, photos, logs) is thrown away unread,
+  // unless HR is recording: then its first lines are kept, long values cut out.
+  const device = req.device!, table = one(req.query.table).toUpperCase();
+  if (table === 'ATTLOG' || (!table && req.query.Stamp !== undefined)) req.upload = 'PUNCHES';
+  else if (USER_TABLES.has(table) && (device.syncUsers || tracing(device))) req.upload = 'USERS';
+  else if (tracing(device) && !PHOTO_TABLES.has(table)) req.upload = 'TRACE';
+  else return discard(req, res);
+  next();
+}, express.raw({ type: () => true, limit: MAX_PUNCH_BODY }), (req: UploadRequest, res, next) => {
+  const device = req.device!;
+  const body = Buffer.isBuffer(req.body) ? req.body.toString('utf8') : '';
+  const work = async () => {
+    if (req.upload === 'PUNCHES') {
+      const r = await recordAttlog(device, body, one(req.query.Stamp));
+      if (r.badLines) console.warn(`Device ${device.serialNumber}: ${r.badLines} line(s) were not punches and were left out`);
+      return;
+    }
+    await trace(device, 'IN', `${asked(req)}\n${body}`);
+    if (req.upload === 'USERS' && device.syncUsers) await recordUsers(device, body, one(req.query.Stamp));
+  };
+  work().then(() => say(res, 200, 'OK')).catch(next);
+});
+
+// The reader asks what we want of it.
+router.get(at('/getrequest'), (req: DeviceRequest, res, next) => {
+  const device = req.device!;
+  (async () => {
+    // Its description of itself (firmware, counts) comes with some polls.
+    if (req.query.INFO !== undefined) await trace(device, 'IN', asked(req));
+    const commands = await nextCommands(device);
+    if (!commands.length) return 'OK';
+    const reply = commandReply(commands);
+    await trace(device, 'OUT', reply);
+    return reply;
+  })().then(reply => say(res, 200, reply)).catch(next);
+});
 router.get(at('/ping'), (_req, res) => { say(res, 200, 'OK'); });
 router.get(at('/devicecmd'), (_req, res) => { say(res, 200, 'OK'); });
-router.post(at('/devicecmd'), discard);
+// And tells us what became of each command.
+router.post(at('/devicecmd'), express.raw({ type: () => true, limit: '256kb' }), (req: DeviceRequest, res, next) => {
+  const device = req.device!;
+  const body = Buffer.isBuffer(req.body) ? req.body.toString('utf8') : '';
+  trace(device, 'IN', `${asked(req)}\n${body}`).then(() => commandResults(device, body)).then(() => say(res, 200, 'OK')).catch(next);
+});
 
 router.use((_req: Request, res: Response) => { say(res, 404, 'Not found\n'); });
 

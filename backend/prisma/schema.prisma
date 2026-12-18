@@ -1208,11 +1208,20 @@ model AttendanceDevice {
   lastPunch        String    @default("") // "YYYY-MM-DD HH:MM", the reader's local time
   lastRefusedAt    DateTime?
   lastRefusedReason String  @default("") // INACTIVE | KEY | IP
+  // Users on the reader are read and changed from here only when this is on.
+  syncUsers        Boolean   @default(false)
+  userStamp        String    @default("0") // the reader's bookmark for user records
+  usersReadAt      DateTime? // when its whole user list was last read
+  nextCommandSeq   Int       @default(1)
+  traceUntil       DateTime? // record what the reader sends until then
   createdAt        DateTime  @default(now())
   updatedAt        DateTime  @updatedAt
 
   organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   heldPunches  HeldPunch[]
+  users        DeviceUser[]
+  commands     DeviceCommand[]
+  traces       DeviceTrace[]
 
   @@index([organizationId])
   @@map("attendance_devices")
@@ -1235,6 +1244,68 @@ model HeldPunch {
   @@unique([deviceId, userId, date, time, direction])
   @@index([organizationId, userId])
   @@map("held_punches")
+}
+
+// A user stored on a reader, as the reader last told us. Its password is never
+// kept, only whether it has one.
+model DeviceUser {
+  id             String   @id @default(cuid())
+  organizationId String
+  deviceId       String
+  pin            String // the user ID on the reader
+  name           String   @default("")
+  privilege      Int      @default(0) // 0 = ordinary user; anything else can open the reader's menu
+  card           String   @default("")
+  hasPassword    Boolean  @default(false)
+  seenAt         DateTime @default(now())
+
+  device AttendanceDevice @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+
+  @@unique([deviceId, pin])
+  @@index([organizationId])
+  @@map("device_users")
+}
+
+// Something HR asked a reader to do. The reader collects it the next time it
+// calls, and reports back with the same number.
+model DeviceCommand {
+  id             String    @id @default(cuid())
+  organizationId String
+  deviceId       String
+  seq            Int // the number the reader answers with
+  kind           String // USER | DELETE | QUERY
+  pin            String    @default("")
+  name           String    @default("")
+  line           String // the command as sent, without its number
+  status         String    @default("PENDING") // PENDING | SENT | DONE | FAILED | CANCELLED
+  returnCode     Int?
+  attempts       Int       @default(0)
+  createdBy      String    @default("") // email of who asked
+  createdAt      DateTime  @default(now())
+  sentAt         DateTime?
+  doneAt         DateTime?
+
+  device AttendanceDevice @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+
+  @@unique([deviceId, seq])
+  @@index([deviceId, status])
+  @@index([organizationId, createdAt])
+  @@map("device_commands")
+}
+
+// A line a reader sent or was sent while HR had recording switched on, to
+// check what a model really says. Templates and passwords are cut out first.
+model DeviceTrace {
+  id        String   @id @default(cuid())
+  deviceId  String
+  way       String // IN | OUT
+  text      String
+  createdAt DateTime @default(now())
+
+  device AttendanceDevice @relation(fields: [deviceId], references: [id], onDelete: Cascade)
+
+  @@index([deviceId, createdAt])
+  @@map("device_traces")
 }
 
 // A processed attendance day (phase 7): the status derived from the roster,

@@ -4,6 +4,7 @@ import { deviceAddress, offsetLabel, readerStatus, serverOf, type Reader } from 
 const base: Reader = {
   id: '1', name: 'Gate', serialNumber: 'A1', active: true, directionMode: 'AUTO', pushKey: 'abc', requireKey: true, allowedIps: [],
   utcOffsetMinutes: 330, setClock: true, startDate: '', lastSeenAt: null, lastSeenIp: '', lastPunch: '', lastRefusedAt: null, lastRefusedReason: '',
+  syncUsers: false, usersReadAt: null, traceUntil: null,
 };
 
 describe('device address', () => {

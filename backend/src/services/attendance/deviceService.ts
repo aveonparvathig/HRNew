@@ -177,10 +177,9 @@ export async function retryHeld(organizationId: string) {
   return { saved, waiting: await prisma.heldPunch.count({ where: { organizationId } }) };
 }
 
-// Say who a user ID is: it becomes the person's Biometric ID, and the waiting
+// Say who a user ID is: it becomes the person's Biometric ID, and any waiting
 // punches follow.
-export async function assignHeld(organizationId: string, userId: string, personId: string) {
-  if (!await prisma.heldPunch.findFirst({ where: { organizationId, userId } })) throw new AppError(404, 'No punches are waiting for this user ID');
+export async function linkUser(organizationId: string, userId: string, personId: string) {
   const people = await prisma.person.findMany({
     where: { organizationId, kind: 'CANDIDATE', isEmployee: true },
     select: { id: true, name: true, biometricId: true, employmentStatus: true },
@@ -195,6 +194,11 @@ export async function assignHeld(organizationId: string, userId: string, personI
   if (other) throw new AppError(409, `${other.name} already has Biometric ID ${other.biometricId.trim()}`);
   if (!person.biometricId.trim()) await prisma.person.update({ where: { id: person.id }, data: { biometricId: userId } });
   return retryHeld(organizationId);
+}
+
+export async function assignHeld(organizationId: string, userId: string, personId: string) {
+  if (!await prisma.heldPunch.findFirst({ where: { organizationId, userId } })) throw new AppError(404, 'No punches are waiting for this user ID');
+  return linkUser(organizationId, userId, personId);
 }
 
 export async function dismissHeld(organizationId: string, deviceId: string, userId: string, reason: string) {
@@ -231,6 +235,7 @@ export async function saveDevice(organizationId: string, b: any, id?: string) {
     active: b.active === undefined ? true : Boolean(b.active),
     requireKey: b.requireKey === undefined ? true : Boolean(b.requireKey),
     setClock: b.setClock === undefined ? true : Boolean(b.setClock),
+    syncUsers: b.syncUsers === undefined ? current?.syncUsers ?? false : Boolean(b.syncUsers),
   };
   // A different reader, or an earlier start: ask for all its punches again.
   const fromTheStart = current && (current.serialNumber !== serialNumber || startDate < current.startDate);
