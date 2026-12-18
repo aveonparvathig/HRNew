@@ -53,6 +53,7 @@ const Roster = lazy(() => import('./pages/Leave/Roster'));
 const Shifts = lazy(() => import('./pages/Leave/Shifts'));
 const Swipes = lazy(() => import('./pages/Leave/Swipes'));
 const Devices = lazy(() => import('./pages/Leave/Devices'));
+const DeviceUsers = lazy(() => import('./pages/Leave/DeviceUsers'));
 const Muster = lazy(() => import('./pages/Leave/Muster'));
 const Holidays = lazy(() => import('./pages/Leave/Holidays'));
 const LeaveSettings = lazy(() => import('./pages/Leave/LeaveSettings'));
@@ -180,6 +181,7 @@ function App() {
             <Route path="/leave/roster" element={<RequireRole roles={SA_HR}><Roster /></RequireRole>} />
             <Route path="/leave/swipes" element={<RequireRole roles={SA_HR}><Swipes /></RequireRole>} />
             <Route path="/leave/devices" element={<RequireRole roles={SA_HR}><Devices /></RequireRole>} />
+            <Route path="/leave/devices/users" element={<RequireRole roles={SA_HR}><DeviceUsers /></RequireRole>} />
             <Route path="/leave/muster" element={<RequireRole roles={SA_HR}><Muster /></RequireRole>} />
             <Route path="/leave/shifts" element={<RequireRole roles={SA_HR}><Shifts /></RequireRole>} />
             <Route path="/leave/holidays" element={<RequireRole roles={SA_HR}><Holidays /></RequireRole>} />

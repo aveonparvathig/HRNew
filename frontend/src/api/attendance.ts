@@ -22,6 +22,15 @@ export const attendanceAPI = {
   renewDeviceKey: (id: string) => apiClient.post(`/attendance/devices/${id}/new-key`, {}),
   retryHeld: () => apiClient.post('/attendance/held-punches/retry', {}),
   assignHeld: (userId: string, personId: string) => apiClient.post('/attendance/held-punches/assign', { userId, personId }),
+  getDeviceTrace: (id: string) => apiClient.get(`/attendance/devices/${id}/trace`),
+  setDeviceTrace: (id: string, on: boolean) => apiClient.post(`/attendance/devices/${id}/trace`, { on }),
+  getDeviceUsers: () => apiClient.get('/attendance/device-users'),
+  sendDeviceUsers: (personIds: string[], deviceIds: string[]) => apiClient.post('/attendance/device-users/send', { personIds, deviceIds }),
+  removeDeviceUsers: (pins: string[], deviceIds: string[]) => apiClient.post('/attendance/device-users/remove', { pins, deviceIds }),
+  refreshDeviceUsers: (deviceIds: string[]) => apiClient.post('/attendance/device-users/refresh', { deviceIds }),
+  linkDeviceUser: (pin: string, personId: string) => apiClient.post('/attendance/device-users/link', { pin, personId }),
+  retryDeviceCommands: (ids: string[]) => apiClient.post('/attendance/device-commands/retry', { ids }),
+  cancelDeviceCommands: (ids: string[]) => apiClient.post('/attendance/device-commands/cancel', { ids }),
   dismissHeld: (h: { deviceId: string; userId: string; reason: string }) =>
     apiClient.post('/attendance/held-punches/dismiss', { deviceId: h.deviceId, userId: h.userId, reason: h.reason }),
 

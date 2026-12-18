@@ -77,21 +77,24 @@ export const timeZoneOption = (utcOffsetMinutes: number) =>
   String(utcOffsetMinutes % 60 === 0 ? utcOffsetMinutes / 60 : utcOffsetMinutes);
 
 // The reply to a reader's first call. Stamp is the bookmark it last gave us; 0
-// asks for every punch it holds. TransFlag asks for punches only: no user
-// records, fingerprint or face templates, or photos. Old and new firmware read
-// different names for the same bookmark, so both are sent.
-export function handshakeReply(d: { serialNumber: string; attlogStamp: string; utcOffsetMinutes: number; setClock: boolean }): string {
+// asks for every punch it holds. TransFlag says what to send: punches only, or
+// (when its users are managed from here) user records as well, never
+// fingerprint or face templates or photos. Old and new firmware read different
+// names for the same bookmark, so both are sent.
+export function handshakeReply(d: { serialNumber: string; attlogStamp: string; utcOffsetMinutes: number; setClock: boolean; syncUsers?: boolean; userStamp?: string }): string {
+  const userStamp = d.syncUsers ? d.userStamp || '0' : '9999';
   return [
     `GET OPTION FROM: ${d.serialNumber}`,
     `Stamp=${d.attlogStamp}`,
     `ATTLOGStamp=${d.attlogStamp}`,
-    'OpStamp=9999',
-    'OPERLOGStamp=9999',
+    `OpStamp=${userStamp}`,
+    `OPERLOGStamp=${userStamp}`,
     'ErrorDelay=60',
     'Delay=30',
     'TransTimes=00:00;14:05',
     'TransInterval=1',
-    'TransFlag=1000000000',
+    // Punches, the reader's log, (photos), new users, changed users, ...
+    `TransFlag=${d.syncUsers ? '1101100000' : '1000000000'}`,
     ...(d.setClock ? [`TimeZone=${timeZoneOption(d.utcOffsetMinutes)}`] : []),
     'Realtime=1',
     'Encrypt=0',

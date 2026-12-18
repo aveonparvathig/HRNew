@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback } from 'react';
 import { attendanceAPI } from '../../api/attendance';
 import { PageHeader, EmptyState, LoadingBlock, ErrorAlert, Modal } from '../../components/ui';
-import { Button } from '../../components/Button';
+import { Button, ButtonLink } from '../../components/Button';
 import { toast, confirmDialog } from '../../components/feedback';
 import { formatDate } from '../../utils/format';
 import { deviceAddress, offsetLabel, readerStatus, serverOf, type Reader } from '../../utils/readers';
@@ -10,7 +10,7 @@ const SERVER = serverOf(import.meta.env.VITE_API_URL || 'http://localhost:3000/a
 const monthStart = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01`; };
 const EMPTY = {
   id: '', name: '', serialNumber: '', directionMode: 'AUTO', utcOffsetMinutes: 330, setClock: true,
-  startDate: '', requireKey: true, allowedIps: '', active: true,
+  startDate: '', requireKey: true, allowedIps: '', active: true, syncUsers: false,
 };
 const DIRECTIONS: Record<string, string> = {
   AUTO: "Day's first punch is IN, last is OUT",
@@ -40,6 +40,23 @@ export default function Devices() {
   const [setupId, setSetupId] = useState('');
   const [assign, setAssign] = useState<Held | null>(null);
   const [personId, setPersonId] = useState('');
+  const [logId, setLogId] = useState('');
+  const [log, setLog] = useState<{ recordingUntil: string | null; lines: { way: string; text: string }[] } | null>(null);
+
+  // What a reader says, while its log is open.
+  useEffect(() => {
+    if (!logId) return;
+    const read = () => attendanceAPI.getDeviceTrace(logId).then(r => setLog(r.data)).catch(() => {});
+    read();
+    const timer = setInterval(read, 5000);
+    return () => { clearInterval(timer); setLog(null); };
+  }, [logId]);
+  const record = async (on: boolean) => {
+    try { setLog((await attendanceAPI.setDeviceTrace(logId, on)).data); }
+    catch (err: any) { toast.error(errorOf(err, 'Could not change recording')); }
+  };
+  const copyLog = () => navigator.clipboard.writeText((log?.lines ?? []).map(l => `${l.way === 'OUT' ? '<' : '>'} ${l.text}`).join('\n'))
+    .then(() => toast.success('Copied'), () => toast.error('Could not copy'));
 
   const load = useCallback(() => {
     attendanceAPI.getDevices().then(r => { setData(r.data); setError(''); })
@@ -107,7 +124,10 @@ export default function Devices() {
   return (
     <>
       <PageHeader title="Devices" subtitle="Fingerprint and face readers that send their punches here by themselves."
-        actions={devices.length > 0 && <Button variant="accent" icon="plus" onClick={openAdd}>Add device</Button>} />
+        actions={devices.length > 0 && <>
+          {devices.some(d => d.syncUsers) && <ButtonLink to="/leave/devices/users">Users on readers</ButtonLink>}
+          <Button variant="accent" icon="plus" onClick={openAdd}>Add device</Button>
+        </>} />
       <ErrorAlert message={error} onDismiss={() => setError('')} />
 
       <div className="card">
@@ -132,6 +152,7 @@ export default function Devices() {
                       <td><div className="row-actions">
                         <Button size="sm" onClick={() => setSetupId(d.id)}>Set up</Button>
                         <Button size="sm" icon="pen" onClick={() => setForm({ ...d, allowedIps: d.allowedIps.join(', ') })}>Edit</Button>
+                        <Button size="sm" variant="ghost" onClick={() => setLogId(d.id)}>Log</Button>
                         <Button size="sm" variant="ghost" onClick={() => toggle(d)}>{d.active ? 'Disable' : 'Enable'}</Button>
                       </div></td>
                     </tr>
@@ -193,7 +214,11 @@ export default function Devices() {
             <div className="cluster la-checks">
               <label className="la-check-label"><input type="checkbox" checked={form.requireKey} onChange={e => set('requireKey', e.target.checked)} /> Need the secret in the server address</label>
               <label className="la-check-label"><input type="checkbox" checked={form.setClock} onChange={e => set('setClock', e.target.checked)} /> Send the time zone to the device</label>
+              <label className="la-check-label"><input type="checkbox" checked={form.syncUsers} onChange={e => set('syncUsers', e.target.checked)} /> Manage this reader's users from here</label>
             </div>
+            {form.syncUsers && (
+              <p className="text-sm-muted mb-14">The reader sends its list of users (IDs and names, not fingerprints or faces), and you can add, rename and remove users under Users on readers.</p>
+            )}
             {!form.requireKey && (
               <div className="alert alert-warning mb-14"><span>Without the secret, anyone who learns or guesses the serial number can send false punches. Turn it off only if the device can't take the full address, and list your office address above.</span></div>
             )}
@@ -230,6 +255,20 @@ export default function Devices() {
             </div>
           </>
         )}
+      </Modal>
+
+      <Modal title={`What ${devices.find(d => d.id === logId)?.name ?? 'the reader'} says`} open={!!logId} onClose={() => setLogId('')} size="lg">
+        <p className="modal-lede">Record what this reader sends and is sent for 30 minutes, to check how this model works. Punches are not recorded; passwords, fingerprints and faces are cut out.</p>
+        {log && (log.lines.length > 0
+          ? <pre className="la-trace" tabIndex={0}>{log.lines.map((l, i) => <div key={i} className={l.way === 'OUT' ? 'out' : undefined}>{l.way === 'OUT' ? '<' : '>'} {l.text}</div>)}</pre>
+          : <p className="text-sm-muted mb-14">{log.recordingUntil ? 'Recording. Nothing has arrived yet; it can take a minute.' : 'Nothing recorded.'}</p>)}
+        <p className="text-sm-muted">Lines with &gt; came from the reader; lines with &lt; were sent to it.</p>
+        <div className="form-actions">
+          {log && log.lines.length > 0 && <Button variant="ghost" onClick={copyLog}>Copy</Button>}
+          {log?.recordingUntil
+            ? <Button onClick={() => record(false)}>Stop recording</Button>
+            : <Button variant="accent" onClick={() => record(true)}>{log?.lines.length ? 'Record again' : 'Start recording'}</Button>}
+        </div>
       </Modal>
 
       <Modal title={`Who is user ID ${assign?.userId ?? ''}?`} open={!!assign} onClose={() => setAssign(null)}>
