@@ -52,6 +52,8 @@ const LeaveBalances = lazy(() => import('./pages/Leave/LeaveBalances'));
 const Roster = lazy(() => import('./pages/Leave/Roster'));
 const Shifts = lazy(() => import('./pages/Leave/Shifts'));
 const Swipes = lazy(() => import('./pages/Leave/Swipes'));
+const AttendanceToday = lazy(() => import('./pages/Leave/AttendanceToday'));
+const Punch = lazy(() => import('./pages/Leave/Punch'));
 const Devices = lazy(() => import('./pages/Leave/Devices'));
 const DeviceUsers = lazy(() => import('./pages/Leave/DeviceUsers'));
 const Muster = lazy(() => import('./pages/Leave/Muster'));
@@ -179,6 +181,9 @@ function App() {
             <Route path="/leave/calendar" element={<LeaveCalendar />} />
             <Route path="/leave/balances" element={<RequireRole roles={SA_HR}><LeaveBalances /></RequireRole>} />
             <Route path="/leave/roster" element={<RequireRole roles={SA_HR}><Roster /></RequireRole>} />
+            {/* HR sees everyone, a manager their team: the API decides */}
+            <Route path="/leave/today" element={<AttendanceToday />} />
+            <Route path="/leave/punch" element={<Punch />} />
             <Route path="/leave/swipes" element={<RequireRole roles={SA_HR}><Swipes /></RequireRole>} />
             <Route path="/leave/devices" element={<RequireRole roles={SA_HR}><Devices /></RequireRole>} />
             <Route path="/leave/devices/users" element={<RequireRole roles={SA_HR}><DeviceUsers /></RequireRole>} />

@@ -3,13 +3,14 @@ import { AppError } from '../../middleware/errorHandler';
 import { settingsFor } from '../leave/leaveService';
 import { addDays, daySummary, dayStatus, isRealDate, monthTotals, workDateOf, type Punch } from '../attendanceCalc';
 import { recomputeEntry } from '../payroll/arrears';
+import { removeStored } from '../fileStore';
 import { directionFor, isAttlogFile, parseAttlogFile } from './punchFormat';
 import { buildMatcher } from './punchMatch';
 import { buildWeekOffPredicate, sanitizeWeekOffRules, type WeekOffRule } from '../weekOff';
 
 // A person's effective week-offs: their profile override (days and/or
 // occurrence rules) if it sets anything, else the org's LeaveSettings default.
-function effectiveOff(
+export function effectiveOff(
   profile: { weekOffDays?: number[]; weekOffRules?: unknown } | null | undefined,
   settings: { weekOffDays: number[]; weekOffRules?: unknown },
 ): { weekOffDays: number[]; weekOffRules: WeekOffRule[] } {
@@ -119,7 +120,7 @@ export async function clearAssignment(organizationId: string, personId: string, 
 
 // The shift in force for a person on a date (roster, else their default). Covers
 // the days either side of the range, which night shifts need.
-async function loadShiftLookup(organizationId: string, first: string, last: string, personId?: string) {
+export async function loadShiftLookup(organizationId: string, first: string, last: string, personId?: string) {
   const who = personId ? { personId } : {};
   const [shifts, assigns, profiles] = await Promise.all([
     prisma.shift.findMany({ where: { organizationId } }),
@@ -137,11 +138,11 @@ async function loadShiftLookup(organizationId: string, first: string, last: stri
 type ShiftLookup = Awaited<ReturnType<typeof loadShiftLookup>>;
 
 // Swipes counting towards the days first..last, each tagged with its work date.
-async function loadWorkSwipes(organizationId: string, first: string, last: string, shiftFor: ShiftLookup, personId?: string) {
+export async function loadWorkSwipes(organizationId: string, first: string, last: string, shiftFor: ShiftLookup, personId?: string) {
   const swipes = await prisma.swipe.findMany({
     where: { organizationId, ...(personId ? { personId } : {}), date: { gte: first, lte: addDays(last, 1) } },
     orderBy: [{ date: 'asc' }, { time: 'asc' }],
-    include: { person: { select: { name: true } } },
+    include: { person: { select: { name: true } }, proof: { select: { distanceMeters: true } } },
   });
   return swipes
     .map(s => {
@@ -173,16 +174,19 @@ export async function getSwipeDays(organizationId: string, personId: string, mon
   for (const s of swipes) (byDate[s.workDate] = byDate[s.workDate] || []).push(s);
   const days = Object.entries(byDate).sort(([a], [b]) => a.localeCompare(b)).map(([date, list]) => ({
     date,
-    swipes: list.map(s => ({ id: s.id, time: s.time, direction: s.direction, source: s.source, nextDay: s.nextDay })),
+    swipes: list.map(s => ({ id: s.id, time: s.time, direction: s.direction, source: s.source, nextDay: s.nextDay, hasProof: Boolean(s.proof) })),
     summary: daySummary(list.map(toPunch)),
   }));
   return { month, days };
 }
 
-export async function addSwipe(organizationId: string, personId: string, date: string, time: string, direction: string, source = 'MANUAL', note = '') {
+export async function addSwipe(
+  organizationId: string, personId: string, date: string, time: string, direction: string, source = 'MANUAL', note = '',
+  db: Pick<typeof prisma, 'swipe'> = prisma,
+) {
   await assertSwipeOpen(organizationId, personId, date, time);
   try {
-    return await prisma.swipe.create({ data: { organizationId, personId, date, time, direction, source, note } });
+    return await db.swipe.create({ data: { organizationId, personId, date, time, direction, source, note } });
   } catch (err: any) {
     if (err?.code === 'P2002') throw new AppError(409, 'This swipe is already recorded');
     throw err;
@@ -193,6 +197,9 @@ export async function deleteSwipe(organizationId: string, swipeId: string) {
   const s = await prisma.swipe.findFirst({ where: { id: swipeId, organizationId } });
   if (!s) return false;
   await assertSwipeOpen(organizationId, s.personId, s.date, s.time);
+  // A phone punch's photo may sit in object storage; its row goes with the swipe
+  const proof = await prisma.punchProof.findUnique({ where: { swipeId: s.id }, select: { storage: true, storageKey: true } });
+  if (proof) await removeStored(organizationId, [proof]);
   await prisma.swipe.delete({ where: { id: s.id } });
   return true;
 }
@@ -209,7 +216,7 @@ export interface NewPunch { personId: string; date: string; time: string; direct
 
 // Save many punches, from a file or a reader. Ones already on record are
 // counted, not repeated; ones in a finalised month are handed back.
-export async function savePunches<T extends NewPunch>(organizationId: string, punches: T[], source: 'IMPORT' | 'DEVICE', deviceId = '') {
+export async function savePunches<T extends NewPunch>(organizationId: string, punches: T[], source: 'IMPORT' | 'DEVICE' | 'MOBILE', deviceId = '') {
   const locked: { punch: T; month: string }[] = [];
   if (!punches.length) return { created: 0, duplicates: 0, locked };
   let first = punches[0].date, last = first;

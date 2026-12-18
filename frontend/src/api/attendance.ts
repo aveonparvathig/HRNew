@@ -11,6 +11,12 @@ export const attendanceAPI = {
   setProfile: (data: { personId: string; defaultShiftId?: string | null; weekOffDays?: number[]; weekOffRules?: { day: number; weeks: number[] }[] }) =>
     apiClient.post('/attendance/profile', data),
 
+  getToday: (params: { date?: string } = {}) => apiClient.get('/attendance/today', { params }),
+  getMine: () => apiClient.get('/attendance/me'),
+  punch: (data: { direction: 'IN' | 'OUT'; latitude: number; longitude: number; accuracy: number; photo: string }) =>
+    apiClient.post('/attendance/punch', data),
+  getProof: (swipeId: string) => apiClient.get(`/attendance/swipes/${swipeId}/proof`),
+
   getSwipes: (personId: string, month?: string) => apiClient.get('/attendance/swipes', { params: { personId, ...(month ? { month } : {}) } }),
   addSwipe: (data: any) => apiClient.post('/attendance/swipes', data),
   deleteSwipe: (swipeId: string) => apiClient.delete(`/attendance/swipes/${swipeId}`),

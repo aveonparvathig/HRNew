@@ -1116,6 +1116,7 @@ model Shift {
   startTime      String   @default("09:00") // "HH:MM"
   endTime        String   @default("18:00")
   workHours      Float    @default(8)
+  graceMinutes   Int      @default(10) // in after start + this many minutes is late
   isNight        Boolean  @default(false) // end time is the next day
   active         Boolean  @default(true)
   sortOrder      Int      @default(0)
@@ -1171,17 +1172,43 @@ model Swipe {
   date           String // "YYYY-MM-DD" (the calendar date it was made; see workDateOf)
   time           String // "HH:MM"
   direction      String // IN | OUT | AUTO (worked out from the day's punches)
-  source         String   @default("MANUAL") // MANUAL | IMPORT | DEVICE
+  source         String   @default("MANUAL") // MANUAL | IMPORT | DEVICE | MOBILE (the employee's own phone)
   deviceId       String   @default("")
   note           String   @default("")
   createdAt      DateTime @default(now())
 
-  person Person @relation(fields: [personId], references: [id], onDelete: Cascade)
+  person Person      @relation(fields: [personId], references: [id], onDelete: Cascade)
+  proof  PunchProof?
 
   @@unique([organizationId, personId, date, time, direction])
   @@index([organizationId, personId, date])
   @@index([organizationId, date])
   @@map("swipes")
+}
+
+// What a punch made on the employee's own phone came with: where the phone
+// was, how far that is from their work location, and the photo taken then.
+// The photo is kept like any uploaded file (see fileStore).
+model PunchProof {
+  id             String   @id @default(cuid())
+  organizationId String
+  swipeId        String   @unique
+  latitude       Float
+  longitude      Float
+  accuracyMeters Float
+  distanceMeters Int
+  locationName   String   @default("")
+  mimeType       String
+  sizeBytes      Int      @default(0)
+  storage        String   @default("DB") // DB | S3
+  storageKey     String   @default("")
+  fileData       String   @default("")
+  createdAt      DateTime @default(now())
+
+  swipe Swipe @relation(fields: [swipeId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId])
+  @@map("punch_proofs")
 }
 
 // A fingerprint/face reader that sends its punches to /iclock itself (ADMS /
@@ -2312,6 +2339,11 @@ model WorkLocation {
   isActive       Boolean  @default(true)
   // No Professional Tax for employees here, whatever the state's policy
   excludeFromPt  Boolean  @default(false)
+  // Where the place is, for punching from a phone: with both set, employees
+  // here may punch within punchRadiusMeters of it; without, they may not.
+  latitude          Float?
+  longitude         Float?
+  punchRadiusMeters Int      @default(200)
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
 

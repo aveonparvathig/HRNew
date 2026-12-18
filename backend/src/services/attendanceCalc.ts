@@ -140,3 +140,94 @@ export function monthTotals(statuses: string[]) {
     workingDays: present + half + absent + leave + lop,
   };
 }
+
+// --- Live status: who is in right now -------------------------------------
+// The month's dayStatus needs a finished day (worked hours). A dashboard asks a
+// different question while the day is still running: has this person turned up?
+
+export const LIVE_STATUSES = ['IN', 'OUT', 'NOT_IN', 'ABSENT', 'LEAVE', 'LOP', 'HOLIDAY', 'WEEKOFF'] as const;
+export type LiveStatus = typeof LIVE_STATUSES[number];
+
+export interface LivePunch extends Punch { id?: string; source?: string; deviceId?: string; hasProof?: boolean }
+
+export interface LiveInput {
+  isWeekOff: boolean;
+  isHoliday: boolean;
+  onLeave: 'PAID' | 'UNPAID' | null;
+  punches: LivePunch[];
+  shift: ShiftTimes | null;
+  graceMinutes: number;
+  // Minutes from midnight of the day being looked at to now: negative for a
+  // day that has not begun, over 1440 for one that has passed.
+  now: number;
+}
+
+export interface LiveResult {
+  status: LiveStatus;
+  late: boolean;
+  lateByMinutes: number;
+  firstIn: string | null;
+  lastOut: string | null;
+  source: string;   // where the first punch came from: DEVICE | MOBILE | MANUAL | IMPORT
+  deviceId: string;
+  proofOf: string;  // that punch's id, when it came with a location and photo
+}
+
+// With no shift to go by, someone who has not punched by this time is absent.
+const NO_SHIFT_CUTOFF = 10 * 60;
+// An IN with no OUT after this long is a missed punch, not someone still at work.
+const STILL_IN_MINUTES = 16 * 60;
+
+// A punch always wins: someone who came in on a week-off, a holiday or a leave
+// day is in. With no punch, the day's reason for being away is given, and
+// otherwise the person is awaited until the shift's start and grace have passed.
+export function liveStatus(i: LiveInput): LiveResult {
+  const none = { late: false, lateByMinutes: 0, firstIn: null, lastOut: null, source: '', deviceId: '', proofOf: '' };
+  const sorted = resolveDirections(i.punches) as LivePunch[];
+  if (!sorted.length) {
+    if (i.isHoliday) return { status: 'HOLIDAY', ...none };
+    if (i.isWeekOff) return { status: 'WEEKOFF', ...none };
+    if (i.onLeave === 'PAID') return { status: 'LEAVE', ...none };
+    if (i.onLeave === 'UNPAID') return { status: 'LOP', ...none };
+    const cutoff = i.shift ? toMin(i.shift.startTime) + i.graceMinutes : NO_SHIFT_CUTOFF;
+    return { status: i.now >= cutoff ? 'ABSENT' : 'NOT_IN', ...none };
+  }
+  const last = sorted[sorted.length - 1];
+  const stillIn = last.direction === 'IN' && i.now - punchMin(last) < STILL_IN_MINUTES;
+  const firstIn = sorted.find(p => p.direction === 'IN') ?? null;
+  const outs = sorted.filter(p => p.direction === 'OUT');
+  // Late is measured against a working day only
+  const expected = i.shift && !i.isHoliday && !i.isWeekOff && !i.onLeave;
+  const lateBy = expected && firstIn ? punchMin(firstIn) - toMin(i.shift!.startTime) - i.graceMinutes : 0;
+  return {
+    status: stillIn ? 'IN' : 'OUT',
+    late: lateBy > 0,
+    lateByMinutes: lateBy > 0 ? lateBy + i.graceMinutes : 0,
+    firstIn: firstIn?.time ?? null,
+    lastOut: outs.length ? outs[outs.length - 1].time : null,
+    source: sorted[0].source || '',
+    deviceId: sorted[0].deviceId || '',
+    proofOf: (sorted[0].hasProof && sorted[0].id) || '',
+  };
+}
+
+// Counts for the dashboard. Present is everyone who punched, in or already out,
+// split by where their first punch came from.
+export function todayTotals(rows: { status: string; late: boolean; source: string }[]) {
+  const c = (...s: string[]) => rows.filter(r => s.includes(r.status)).length;
+  const present = rows.filter(r => r.status === 'IN' || r.status === 'OUT');
+  const from = (s: string) => present.filter(r => r.source === s).length;
+  const device = from('DEVICE'), mobile = from('MOBILE');
+  return {
+    total: rows.length,
+    present: present.length,
+    in: c('IN'),
+    out: c('OUT'),
+    late: rows.filter(r => r.late).length,
+    absent: c('ABSENT'),
+    notIn: c('NOT_IN'),
+    onLeave: c('LEAVE', 'LOP'),
+    off: c('HOLIDAY', 'WEEKOFF'),
+    bySource: { DEVICE: device, MOBILE: mobile, OTHER: present.length - device - mobile },
+  };
+}

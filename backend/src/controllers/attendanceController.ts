@@ -8,6 +8,21 @@ import {
 } from '../services/attendance/attendanceService';
 import { ATTENDANCE_STATUSES, isRealDate } from '../services/attendanceCalc';
 import { sanitizeWeekOffRules, type WeekOffRule } from '../services/weekOff';
+import { getMine, getToday, nowIST } from '../services/attendance/todayService';
+import { mobilePunch, punchPlaceFor, punchProof } from '../services/attendance/mobilePunchService';
+import { actorPerson, loadActor } from '../middleware/roles';
+
+// Whose attendance a login may see: HR sees everyone (null); anyone else sees
+// the people who report to them, and themself.
+async function visiblePeople(req: any): Promise<{ self: string | null; reports: string[] } | null> {
+  const actor = await loadActor(req);
+  if (actor.role === 'SUPER_ADMIN' || actor.role === 'HR') return null;
+  if (!actor.personId) return { self: null, reports: [] };
+  const reports = await prisma.person.findMany({
+    where: { organizationId: actor.organizationId, managerId: actor.personId }, select: { id: true },
+  });
+  return { self: actor.personId, reports: reports.map(r => r.id) };
+}
 
 const str = (v: any) => String(v ?? '');
 const num = (v: any) => { const n = Number(v); return isNaN(n) ? 0 : n; };
@@ -36,6 +51,7 @@ export const attendanceController = {
     const data = {
       name, startTime, endTime,
       workHours: Math.max(0, num(b.workHours)),
+      ...(b.graceMinutes === undefined ? {} : { graceMinutes: Math.min(240, Math.max(0, Math.round(num(b.graceMinutes)))) }),
       isNight: Boolean(b.isNight),
       active: b.active === undefined ? true : Boolean(b.active),
       sortOrder: num(b.sortOrder),
@@ -131,11 +147,62 @@ export const attendanceController = {
     res.json(await reopenPeriod(orgId, month));
   },
 
+  // --- Who is in today ---
+  // HR: the whole organisation. A manager: the people who report to them.
+  async today(req: any, res: Response) {
+    const orgId = req.user?.organizationId;
+    const seen = await visiblePeople(req);
+    if (seen && !seen.reports.length) throw new AppError(403, 'You do not have access to this section');
+    const date = isRealDate(str(req.query.date)) ? str(req.query.date) : nowIST().date;
+    res.json({
+      ...await getToday(orgId, date, {
+        personIds: seen?.reports,
+        department: str(req.query.department) || undefined,
+        workLocationId: str(req.query.workLocationId) || undefined,
+      }),
+      scope: seen ? 'TEAM' : 'ALL',
+    });
+  },
+
+  // The caller's own day and month so far
+  async mine(req: any, res: Response) {
+    const person = await actorPerson(req);
+    const [mine, place] = await Promise.all([getMine(req.user?.organizationId, person.id), punchPlaceFor(person)]);
+    // place: where this person may punch from on a phone; null when HR has not set it up
+    res.json({ ...mine, place });
+  },
+
+  // A punch from the caller's own phone, with where it was and a photo
+  async punch(req: any, res: Response) {
+    const person = await actorPerson(req);
+    const b = req.body || {};
+    const done = await mobilePunch(req.user?.organizationId, person, {
+      direction: b.direction, latitude: b.latitude, longitude: b.longitude, accuracy: b.accuracy, photo: b.photo,
+    });
+    res.status(201).json(done);
+  },
+
+  // Where a phone punch was made, and its photo
+  async proof(req: any, res: Response) {
+    const found = await punchProof(req.user?.organizationId, req.params.swipeId);
+    if (!found) throw new AppError(404, 'Swipe not found');
+    const seen = await visiblePeople(req);
+    if (seen && found.personId !== seen.self && !seen.reports.includes(found.personId)) {
+      throw new AppError(403, 'You can see only your own swipes and your team\'s');
+    }
+    if (!found.proof) throw new AppError(404, 'This punch has no location or photo');
+    res.json(found);
+  },
+
   // --- Swipes ---
   async getSwipes(req: any, res: Response) {
     const orgId = req.user?.organizationId;
     const personId = str(req.query.personId);
     if (!personId) throw new AppError(400, 'Pick an employee');
+    const seen = await visiblePeople(req);
+    if (seen && personId !== seen.self && !seen.reports.includes(personId)) {
+      throw new AppError(403, 'You can see only your own swipes and your team\'s');
+    }
     const month = MONTH.test(str(req.query.month)) ? str(req.query.month) : new Date().toISOString().slice(0, 7);
     res.json(await getSwipeDays(orgId, personId, month));
   },

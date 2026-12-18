@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { daySummary, isException, isRealDate, minToHHMM, dayStatus, monthTotals, workDateOf, type Punch, type ShiftTimes } from '../attendanceCalc';
+import { daySummary, isException, isRealDate, minToHHMM, dayStatus, monthTotals, workDateOf, liveStatus, todayTotals, type Punch, type ShiftTimes } from '../attendanceCalc';
 
 const P = (time: string, direction: string): Punch => ({ time, direction });
 
@@ -134,5 +134,76 @@ describe('attendanceCalc.isRealDate', () => {
     expect(isRealDate('2026-02-28')).toBe(true);
     expect(isRealDate('2026-02-31')).toBe(false);
     expect(isRealDate('2026-13-01')).toBe(false);
+  });
+});
+
+describe('attendanceCalc.liveStatus', () => {
+  const day: ShiftTimes = { startTime: '09:00', endTime: '18:00' };
+  const base = { isWeekOff: false, isHoliday: false, onLeave: null as any, punches: [] as any[], shift: day, graceMinutes: 10, now: 11 * 60 };
+  const p = (time: string, direction = 'AUTO', extra: any = {}) => ({ time, direction, ...extra });
+
+  it('counts someone who is in but has not punched out as in', () => {
+    const r = liveStatus({ ...base, punches: [p('08:55', 'IN', { source: 'DEVICE', deviceId: 'd1' })] });
+    expect(r).toMatchObject({ status: 'IN', late: false, firstIn: '08:55', lastOut: null, source: 'DEVICE', deviceId: 'd1' });
+  });
+  it('reads a single AUTO punch as an IN', () => {
+    expect(liveStatus({ ...base, punches: [p('09:05')] }).status).toBe('IN');
+  });
+  it('shows out once the last punch is an OUT', () => {
+    const r = liveStatus({ ...base, now: 19 * 60, punches: [p('09:00'), p('18:05')] });
+    expect(r).toMatchObject({ status: 'OUT', firstIn: '09:00', lastOut: '18:05' });
+  });
+  it('is late only after the grace period, counted from the shift start', () => {
+    expect(liveStatus({ ...base, punches: [p('09:10', 'IN')] }).late).toBe(false);
+    expect(liveStatus({ ...base, punches: [p('09:25', 'IN')] })).toMatchObject({ late: true, lateByMinutes: 25 });
+  });
+  it('has no late flag without a shift', () => {
+    expect(liveStatus({ ...base, shift: null, punches: [p('11:30', 'IN')] }).late).toBe(false);
+  });
+  it('waits until start plus grace before calling someone absent', () => {
+    expect(liveStatus({ ...base, now: 9 * 60 + 5 }).status).toBe('NOT_IN');
+    expect(liveStatus({ ...base, now: 9 * 60 + 10 }).status).toBe('ABSENT');
+    expect(liveStatus({ ...base, shift: null, now: 9 * 60 + 59 }).status).toBe('NOT_IN');
+    expect(liveStatus({ ...base, shift: null, now: 10 * 60 }).status).toBe('ABSENT');
+    expect(liveStatus({ ...base, now: -300 }).status).toBe('NOT_IN'); // a day not begun
+  });
+  it('gives the reason for being away when there is no punch', () => {
+    expect(liveStatus({ ...base, isHoliday: true, isWeekOff: true }).status).toBe('HOLIDAY');
+    expect(liveStatus({ ...base, isWeekOff: true, onLeave: 'PAID' }).status).toBe('WEEKOFF');
+    expect(liveStatus({ ...base, onLeave: 'PAID' }).status).toBe('LEAVE');
+    expect(liveStatus({ ...base, onLeave: 'UNPAID' }).status).toBe('LOP');
+  });
+  it('lets a punch win over a week-off, holiday or leave, without a late flag', () => {
+    const r = liveStatus({ ...base, isWeekOff: true, punches: [p('10:30', 'IN')] });
+    expect(r).toMatchObject({ status: 'IN', late: false });
+    expect(liveStatus({ ...base, onLeave: 'PAID', punches: [p('10:30', 'IN')] }).status).toBe('IN');
+  });
+  it('handles a night shift that runs past midnight', () => {
+    const night: ShiftTimes = { startTime: '22:00', endTime: '06:00' };
+    // 02:00 the next morning, still at work
+    expect(liveStatus({ ...base, shift: night, now: 26 * 60, punches: [p('21:50', 'IN')] }).status).toBe('IN');
+    // In after midnight: late by over two hours
+    expect(liveStatus({ ...base, shift: night, now: 26 * 60, punches: [p('00:15', 'IN', { nextDay: true })] }))
+      .toMatchObject({ status: 'IN', late: true, lateByMinutes: 135 });
+  });
+  it('treats an IN left open for a past day as out', () => {
+    expect(liveStatus({ ...base, now: 1440 + 11 * 60, punches: [p('09:00', 'IN')] }).status).toBe('OUT');
+  });
+  it('takes the source from the first punch', () => {
+    const r = liveStatus({ ...base, punches: [p('13:00', 'OUT', { source: 'MANUAL' }), p('09:00', 'IN', { source: 'MOBILE' })] });
+    expect(r.source).toBe('MOBILE');
+  });
+});
+
+describe('attendanceCalc.todayTotals', () => {
+  it('counts each group and splits those present by source', () => {
+    const row = (status: string, source = '', late = false) => ({ status, source, late });
+    expect(todayTotals([
+      row('IN', 'DEVICE'), row('IN', 'DEVICE', true), row('OUT', 'MOBILE'), row('IN', 'MANUAL'),
+      row('ABSENT'), row('NOT_IN'), row('NOT_IN'), row('LEAVE'), row('LOP'), row('HOLIDAY'), row('WEEKOFF'),
+    ])).toEqual({
+      total: 11, present: 4, in: 3, out: 1, late: 1, absent: 1, notIn: 2, onLeave: 2, off: 2,
+      bySource: { DEVICE: 2, MOBILE: 1, OTHER: 1 },
+    });
   });
 });

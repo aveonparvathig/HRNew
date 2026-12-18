@@ -4,7 +4,7 @@ import { LoadingBlock, ErrorAlert, EmptyState, Modal, StatusBadge } from '../../
 import { confirmDialog } from '../../components/feedback';
 import { Button } from '../../components/Button';
 
-const EMPTY = { name: '', city: '', state: '', isActive: true };
+const EMPTY = { name: '', city: '', state: '', isActive: true, latitude: '', longitude: '', punchRadiusMeters: 200 };
 
 export default function WorkLocationsTab() {
   const [data, setData] = useState<any>(null);
@@ -27,7 +27,10 @@ export default function WorkLocationsTab() {
 
   const open = (location?: any) => {
     setForm(location
-      ? { name: location.name, city: location.city, state: location.state, isActive: location.isActive, excludeFromPt: location.excludeFromPt }
+      ? {
+        name: location.name, city: location.city, state: location.state, isActive: location.isActive, excludeFromPt: location.excludeFromPt,
+        latitude: location.latitude ?? '', longitude: location.longitude ?? '', punchRadiusMeters: location.punchRadiusMeters ?? 200,
+      }
       : EMPTY);
     setEditing(location || {});
   };
@@ -46,6 +49,16 @@ export default function WorkLocationsTab() {
     } finally {
       setSaving(false);
     }
+  };
+
+  // Fill in the coordinates from where HR is standing now
+  const useHere = () => {
+    if (!('geolocation' in navigator)) { setError('This browser cannot give its location'); return; }
+    navigator.geolocation.getCurrentPosition(
+      pos => setForm((f: any) => ({ ...f, latitude: pos.coords.latitude.toFixed(6), longitude: pos.coords.longitude.toFixed(6) })),
+      () => setError('Could not get your location. Allow location access, or type the coordinates.'),
+      { enableHighAccuracy: true, timeout: 20000 },
+    );
   };
 
   const handleDelete = async (location: any) => {
@@ -82,7 +95,7 @@ export default function WorkLocationsTab() {
           <div className="table-wrap">
             <table className="table">
               <thead>
-                <tr><th>Location</th><th>City</th><th>State</th><th className="num">Employees</th><th>Status</th><th><span className="sr-only">Actions</span></th></tr>
+                <tr><th>Location</th><th>City</th><th>State</th><th>Phone punch</th><th className="num">Employees</th><th>Status</th><th><span className="sr-only">Actions</span></th></tr>
               </thead>
               <tbody>
                 {data.locations.map((l: any) => (
@@ -93,6 +106,7 @@ export default function WorkLocationsTab() {
                       {l.state}
                       {l.excludeFromPt && <div className="ps-sub">No Professional Tax</div>}
                     </td>
+                    <td>{l.latitude !== null && l.longitude !== null ? `Within ${l.punchRadiusMeters} m` : <span className="text-muted">Off</span>}</td>
                     <td className="num">{l.employeeCount}</td>
                     <td><StatusBadge status={l.isActive ? 'active' : 'inactive'} /></td>
                     <td>
@@ -133,6 +147,28 @@ export default function WorkLocationsTab() {
               </select>
             </div>
           </div>
+          <fieldset className="ps-fence mb-14">
+            <legend>Punching from a phone</legend>
+            <p className="hint">Give the place's coordinates to let employees here punch from their own phone when they are near it. Leave them blank to keep it off.</p>
+            <div className="form-grid">
+              <div className="field">
+                <label htmlFor="ps-loc-lat">Latitude</label>
+                <input id="ps-loc-lat" className="input" inputMode="decimal" placeholder="e.g. 11.016800" value={form.latitude}
+                  onChange={e => setForm({ ...form, latitude: e.target.value })} />
+              </div>
+              <div className="field">
+                <label htmlFor="ps-loc-lng">Longitude</label>
+                <input id="ps-loc-lng" className="input" inputMode="decimal" placeholder="e.g. 76.955800" value={form.longitude}
+                  onChange={e => setForm({ ...form, longitude: e.target.value })} />
+              </div>
+              <div className="field">
+                <label htmlFor="ps-loc-radius">Allowed distance (metres)</label>
+                <input id="ps-loc-radius" className="input" type="number" min="30" max="5000" step="10" value={form.punchRadiusMeters}
+                  onChange={e => setForm({ ...form, punchRadiusMeters: e.target.value })} />
+              </div>
+            </div>
+            <Button size="sm" icon="pin" onClick={useHere}>Use where I am now</Button>
+          </fieldset>
           <label className="checkbox-field mb-14">
             <input type="checkbox" checked={Boolean(form.excludeFromPt)}
               onChange={e => setForm({ ...form, excludeFromPt: e.target.checked })} />

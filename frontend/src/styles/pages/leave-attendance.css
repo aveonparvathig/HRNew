@@ -107,3 +107,71 @@
 @media (max-width: 720px) {
   .la-cal .leave-cal-cell { min-height: 60px; }
 }
+
+/* --- Attendance today: dashboard panel and the day's list --- */
+.la-panel-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
+.la-panel-head .section-title { margin-bottom: 0; }
+.la-split { display: flex; gap: 2px; height: 14px; margin: 14px 0 10px; border-radius: 7px; overflow: hidden; }
+.la-split-part { min-width: 4px; flex-basis: 0; }
+.la-split-legend { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 0; padding: 0; list-style: none; font-size: 13px; color: var(--text-muted); }
+.la-split-legend li { display: inline-flex; align-items: center; gap: 6px; }
+.la-split-legend .num { color: var(--text); font-weight: 600; }
+.la-split-dot { width: 10px; height: 10px; border-radius: 3px; flex: none; }
+.la-split-device { background: var(--m-green); }
+.la-split-mobile { background: var(--m-blue); }
+.la-split-other { background: var(--m-teal); }
+.la-split-notin { background: var(--m-amber); }
+.la-split-absent { background: var(--m-rose); }
+.la-split-leave { background: var(--m-violet); }
+.la-split-off { background: var(--chart-grid); }
+.la-more { display: inline-block; margin-top: 8px; font-size: 13px; font-weight: 600; }
+.la-myday { display: flex; align-items: center; justify-content: space-between; gap: 16px 32px; flex-wrap: wrap; }
+.la-myday-line { display: flex; align-items: center; gap: 8px 14px; flex-wrap: wrap; margin: 0; }
+.la-myday-month { display: flex; gap: 24px; margin: 0; }
+.la-myday-month { align-items: flex-end; }
+.la-myday-cap { font-size: 12px; color: var(--text-muted); padding-bottom: 4px; }
+.la-myday-month dt { font-size: 12px; color: var(--text-muted); }
+.la-myday-month dd { margin: 0; font-size: 20px; font-weight: 600; }
+.la-today-filters { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 16px 0; }
+.la-today-filters .select { width: auto; min-width: 170px; }
+.la-today-date { width: auto; }
+.la-swipe-src { font-size: 10px; font-weight: 600; opacity: 0.75; margin-left: 4px; letter-spacing: 0.02em; }
+@media (max-width: 768px) {
+  .la-today-filters .seg { width: 100%; overflow-x: auto; }
+  .la-today-filters .select { flex: 1; min-width: 0; }
+  .la-myday-month { gap: 18px; }
+}
+
+/* --- Punching from a phone --- */
+.punch-wrap { display: grid; gap: 16px; max-width: 560px; }
+.punch-card { display: grid; gap: 18px; }
+.punch-card .seg { justify-self: start; }
+.punch-steps { display: grid; gap: 14px; margin: 0; padding: 0; list-style: none; }
+.punch-steps li { display: flex; align-items: center; gap: 8px 12px; flex-wrap: wrap; padding-left: 14px; border-left: 3px solid var(--border); }
+.punch-steps li.is-done { border-left-color: var(--m-green); }
+.punch-steps .badge { white-space: normal; text-align: left; }
+.punch-step-title { flex-basis: 100%; font-weight: 600; }
+.punch-photo { width: 64px; height: 64px; border-radius: 12px; object-fit: cover; }
+.punch-note { margin: 0; }
+.slide-confirm { --slide-color: var(--m-green); position: relative; height: 64px; border-radius: 32px; background: var(--m-green-soft); overflow: hidden; user-select: none; touch-action: pan-y; }
+.slide-confirm.slide-out { --slide-color: var(--m-blue); background: var(--m-blue-soft); }
+.slide-fill { position: absolute; inset: 0 auto 0 0; background: var(--slide-color); opacity: 0.25; border-radius: 32px; }
+.slide-label { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 0 64px; font-weight: 600; color: var(--text); text-align: center; pointer-events: none; }
+.slide-handle { position: absolute; top: 4px; left: 4px; width: 56px; height: 56px; border: 0; border-radius: 50%; background: var(--slide-color); color: #fff; display: flex; align-items: center; justify-content: center; cursor: grab; touch-action: none; transition: transform 0.2s ease; }
+.slide-confirm.is-dragging .slide-handle { transition: none; cursor: grabbing; }
+.slide-handle:focus-visible { outline: 3px solid var(--text); outline-offset: 2px; }
+.slide-confirm.is-off { background: var(--chart-grid); }
+.slide-confirm.is-off .slide-handle { background: var(--text-muted); cursor: not-allowed; }
+.slide-confirm.is-off .slide-label { color: var(--text-muted); }
+@media (prefers-reduced-motion: reduce) { .slide-handle { transition: none; } }
+.la-proof { display: flex; gap: 20px; flex-wrap: wrap; align-items: flex-start; }
+.la-proof-photo { width: 200px; max-width: 100%; border-radius: 12px; }
+.la-proof-facts { display: grid; gap: 10px; margin: 0; flex: 1; min-width: 200px; }
+.la-proof-facts dt { font-size: 12px; color: var(--text-muted); }
+.la-proof-facts dd { margin: 0; }
+.la-proof-btn { border: 0; background: none; padding: 0 2px; color: var(--primary, var(--m-indigo)); font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; text-decoration: underline; }
+
+.ps-fence { border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; }
+.ps-fence legend { padding: 0 6px; font-weight: 600; }
+.ps-fence .btn { margin-top: 10px; }
+.la-myday-punch { margin-top: 10px; }

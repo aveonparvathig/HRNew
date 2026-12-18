@@ -4,6 +4,7 @@ import { useAuthStore, useEnabledModules } from '../store/authStore';
 import { payrollAPI } from '../api/payroll';
 import { Icon } from '../components/Layout/nav';
 import HrPanel from '../components/HrPanel';
+import AttendancePanel from '../components/AttendancePanel';
 
 const MODULES = [
   { to: '/income', icon: 'chart', tone: 'tone-blue', name: 'Project', desc: 'Client billing, payments & analytics' },
@@ -136,6 +137,8 @@ export default function Dashboard() {
       </section>
 
       {staff && <PayrollStatus />}
+
+      {enabledModules.includes('leave') && <AttendancePanel />}
 
       {managesPeople && <HrPanel />}
 
