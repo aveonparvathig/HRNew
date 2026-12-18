@@ -1,3 +1,4 @@
+import { fenceInput } from '../services/attendance/punchGeo';
 import { Response } from 'express';
 import { prisma } from '../config/database';
 import { AppError } from '../middleware/errorHandler';
@@ -52,6 +53,7 @@ async function profileFor(organizationId: string) {
 
 const locationJSON = (l: any) => ({
   id: l.id, name: l.name, city: l.city, state: l.state, isActive: l.isActive, excludeFromPt: l.excludeFromPt,
+  latitude: l.latitude ?? null, longitude: l.longitude ?? null, punchRadiusMeters: l.punchRadiusMeters ?? 200,
   employeeCount: l._count?.people ?? 0,
 });
 
@@ -66,7 +68,10 @@ function locationInput(b: any) {
   if (!name) throw new AppError(400, 'Location name is required');
   const state = str(b.state);
   if (!INDIAN_STATES.includes(state)) throw new AppError(400, 'Pick a state from the list');
-  return { name, city: str(b.city).replace(/\s+/g, ' '), state, excludeFromPt: Boolean(b.excludeFromPt) };
+  // Where the place is, for punching from a phone
+  const fence = fenceInput(b);
+  if ('problem' in fence) throw new AppError(400, fence.problem);
+  return { name, city: str(b.city).replace(/\s+/g, ' '), state, excludeFromPt: Boolean(b.excludeFromPt), ...fence };
 }
 
 async function assertUniqueLocationName(organizationId: string, name: string, excludeId?: string) {
@@ -189,7 +194,7 @@ export const payrollSetupController = {
       },
       include: { _count: { select: { people: true } } },
     });
-    await logPayrollAudit(req, diffFields(before, location, ['name', 'city', 'state', 'isActive', 'excludeFromPt'])
+    await logPayrollAudit(req, diffFields(before, location, ['name', 'city', 'state', 'isActive', 'excludeFromPt', 'latitude', 'longitude', 'punchRadiusMeters'])
       .map(c => ({
         action: 'LOCATION_UPDATED' as const,
         field: `${before.name} · ${c.field}`, oldValue: c.oldValue, newValue: c.newValue,

@@ -125,6 +125,51 @@ try {
   check('the bookmark is handed back', /\nATTLOGStamp=101\n/.test((await call('GET', `${base}/cdata?${SN}&options=all`)).text), true);
   const days = (await api('GET', `/swipes?personId=${bala.id}&month=2026-10`)).body.days;
   check('a night shift counts on the day it began', days.map(d => [d.date, d.summary.workedMinutes, d.summary.complete]), [['2026-10-05', 485, true]]);
+  // The day's board: who is in, and where they punched
+  const board = (await api('GET', '/today?date=2026-10-05')).body;
+  check('the board shows who punched on the reader', board.rows.map(r => [r.name, r.status, r.late, r.firstIn, r.lastOut, r.source, r.deviceName]),
+    [['Asha', 'OUT', false, '09:02', '18:10', 'DEVICE', device.name], ['Bala', 'OUT', false, '21:58', '06:03', 'DEVICE', device.name], ['Chitra', 'ABSENT', false, null, null, '', '']]);
+  check('and counts them by source', [board.scope, board.totals.present, board.totals.absent, board.totals.bySource], ['ALL', 2, 1, { DEVICE: 2, MOBILE: 0, OTHER: 0 }]);
+  check('an employee with no team cannot open the board', (await api('GET', '/today', null, emp)).status, 403);
+  check('nor read someone else\'s swipes', (await api('GET', `/swipes?personId=${bala.id}&month=2026-10`, null, emp)).status, 403);
+  await db.user.create({ data: { organizationId: org.id, email: 'lead@e2e.test', role: 'EMPLOYEE', personId: asha.id, password: require('bcryptjs').hashSync(password, 4) } });
+  await db.person.update({ where: { id: bala.id }, data: { managerId: asha.id } });
+  const lead = await login('lead@e2e.test');
+  const team = (await api('GET', '/today?date=2026-10-05', null, lead)).body;
+  check('a manager sees only their team', [team.scope, team.rows.map(r => r.name)], ['TEAM', ['Bala']]);
+  check('their team\'s swipes and their own, not others\'', await Promise.all([bala, asha, chitra].map(async x => (await api('GET', `/swipes?personId=${x.id}&month=2026-10`, null, lead)).status)), [200, 200, 403]);
+  check('and their own day', (await api('GET', '/me', null, lead)).body.today?.name, 'Asha');
+  await db.person.update({ where: { id: bala.id }, data: { managerId: null } });
+
+  // Punching from a phone: only near the work location, with a photo
+  const selfie = `data:image/jpeg;base64,${Buffer.alloc(3000, 7).toString('base64')}`;
+  const here = { latitude: 11.0168, longitude: 76.9558, accuracy: 12 };
+  const punch = (body, token = lead) => api('POST', '/punch', { direction: 'IN', photo: selfie, ...here, ...body }, token);
+  check('no phone punches until HR places the work location', [(await punch({})).status, (await api('GET', '/me', null, lead)).body.place], [403, null]);
+  const office = await db.workLocation.create({ data: { organizationId: org.id, name: 'Coimbatore office', state: 'Tamil Nadu', latitude: 11.0168, longitude: 76.9558, punchRadiusMeters: 150 } });
+  await db.person.update({ where: { id: asha.id }, data: { workLocationId: office.id } });
+  check('the employee is told where they may punch', (await api('GET', '/me', null, lead)).body.place, { name: 'Coimbatore office', latitude: 11.0168, longitude: 76.9558, radiusMeters: 150 });
+  const far = await punch({ latitude: 11.0268 });
+  check('too far away is refused, with the distance', [far.status, far.body.error ?? far.body.message], [400, 'You are 1112 m from Coimbatore office. Punches are taken within 150 m.']);
+  check('a vague location is refused', (await punch({ accuracy: 900 })).status, 400);
+  check('no location is refused', (await punch({ latitude: null, longitude: null })).status, 400);
+  check('no photo is refused', (await punch({ photo: '' })).status, 400);
+  check('a file that is not an image is refused', (await punch({ photo: selfie.replace('image/jpeg', 'text/html') })).status, 400);
+  check('a login with no employee record cannot punch', (await punch({}, emp)).status, 403);
+  check('nothing was stored for any of those', [await db.swipe.count({ where: { source: 'MOBILE' } }), await db.punchProof.count()], [0, 0]);
+  const made1 = await punch({ latitude: 11.0175 });
+  check('near enough, it is taken', [made1.status, made1.body.direction, made1.body.distanceMeters, made1.body.locationName], [201, 'IN', 78, 'Coimbatore office']);
+  const kept = await db.swipe.findUnique({ where: { id: made1.body.id }, include: { proof: true } });
+  check('stored as a phone punch at the server\'s time, with where and the photo', [kept.source, kept.personId === asha.id, /^\d\d:\d\d$/.test(kept.time), kept.proof.distanceMeters, kept.proof.accuracyMeters, kept.proof.fileData === selfie], ['MOBILE', true, true, 78, 12, true]);
+  const mine = (await api('GET', '/me', null, lead)).body.today;
+  check('their day shows it', [mine.status, mine.source, mine.proofOf === kept.id], ['IN', 'MOBILE', true]);
+  const proofUrl = `/swipes/${kept.id}/proof`;
+  const shown = (await api('GET', proofUrl)).body;
+  check('HR can see where and the photo', [shown.name, shown.proof.distanceMeters, shown.proof.locationName, shown.proof.photo === selfie], ['Asha', 78, 'Coimbatore office', true]);
+  check('so can the employee; not another employee or organization', [(await api('GET', proofUrl, null, lead)).status, (await api('GET', proofUrl, null, emp)).status, (await api('GET', proofUrl, null, otherHr)).status], [200, 403, 404]);
+  check('a reader punch has none', (await api('GET', `/swipes/${(await db.swipe.findFirst({ where: { source: 'DEVICE' } })).id}/proof`)).status, 404);
+  check('removing the swipe removes its photo', [(await api('DELETE', `/swipes/${kept.id}`)).status, await db.punchProof.count()], [200, 0]);
+  await db.person.update({ where: { id: asha.id }, data: { workLocationId: null } });
 
   // Templates and photos
   await call('POST', `${base}/cdata?${SN}&table=OPERLOG&Stamp=5`, 'USER PIN=99\tName=Secret\nFP PIN=99\tFID=1\tTMP=AAAABBBB');

@@ -99,6 +99,8 @@ const LEAVE_ITEMS: NavItem[] = [
   { to: '/leave', icon: 'receipt', label: 'Requests' },
   { to: '/leave/calendar', icon: 'calendar', label: 'Calendar' },
   { to: '/leave/balances', icon: 'layers', label: 'Balances' },
+  { to: '/leave/punch', icon: 'pin', label: 'Punch in / out' },
+  { to: '/leave/today', icon: 'checkCircle', label: 'Attendance today' },
   { to: '/leave/roster', icon: 'kanban', label: 'Roster' },
   { to: '/leave/swipes', icon: 'pin', label: 'Swipes' },
   { to: '/leave/devices', icon: 'monitor', label: 'Devices' },
@@ -183,7 +185,9 @@ export function navSectionsFor(
   // Leave: everyone applies + sees the calendar; HR also gets balances/holidays/settings
   sections.push({
     key: 'leave', label: 'Leave', icon: 'calendar',
-    items: LEAVE_ITEMS.filter(i => (isSA || isHR) ? true : ['/leave', '/leave/calendar'].includes(i.to)),
+    // Punching is for a login with an employee record behind it
+    items: LEAVE_ITEMS.filter(i => i.to === '/leave/punch' ? Boolean(user?.personId)
+      : (isSA || isHR) ? true : ['/leave', '/leave/calendar'].includes(i.to)),
   });
   // The payroll viewer reads the same pages; the API refuses any change
   if (isSA || isHR || role === 'PAYROLL_VIEWER') sections.push({ key: 'payroll', label: 'Payroll', icon: 'banknote', items: PAYROLL_ITEMS });

@@ -4,7 +4,7 @@ import { PageHeader, EmptyState, LoadingBlock, ErrorAlert, Modal } from '../../c
 import { Button } from '../../components/Button';
 import { toast, confirmDialog } from '../../components/feedback';
 
-const EMPTY = { id: '', code: '', name: '', startTime: '09:00', endTime: '18:00', workHours: 8, isNight: false, active: true };
+const EMPTY = { id: '', code: '', name: '', startTime: '09:00', endTime: '18:00', workHours: 8, graceMinutes: 10, isNight: false, active: true };
 
 export default function Shifts() {
   const [shifts, setShifts] = useState<any[] | null>(null);
@@ -22,7 +22,7 @@ export default function Shifts() {
     e.preventDefault();
     setSaving(true);
     try {
-      await attendanceAPI.saveShift({ ...form, workHours: Number(form.workHours) });
+      await attendanceAPI.saveShift({ ...form, workHours: Number(form.workHours), graceMinutes: Number(form.graceMinutes) });
       setOpen(false); load();
     } catch (err: any) { toast.error(err.response?.data?.error || 'Could not save shift'); }
     finally { setSaving(false); }
@@ -87,6 +87,7 @@ export default function Shifts() {
             <div className="field"><label htmlFor="la-shift-start">Start *</label><input id="la-shift-start" className="input" type="time" required value={form.startTime} onChange={e => setForm({ ...form, startTime: e.target.value })} /></div>
             <div className="field"><label htmlFor="la-shift-end">End *</label><input id="la-shift-end" className="input" type="time" required value={form.endTime} onChange={e => setForm({ ...form, endTime: e.target.value })} /></div>
             <div className="field"><label htmlFor="la-shift-hours">Work hours</label><input id="la-shift-hours" className="input" type="number" step="0.5" value={form.workHours} onChange={e => setForm({ ...form, workHours: e.target.value })} /></div>
+            <div className="field"><label htmlFor="la-shift-grace">Late after (minutes)</label><input id="la-shift-grace" className="input" type="number" min="0" max="240" step="1" value={form.graceMinutes ?? 10} onChange={e => setForm({ ...form, graceMinutes: e.target.value })} /></div>
           </div>
           <div className="cluster la-checks">
             <label className="la-check-label"><input type="checkbox" checked={form.isNight} onChange={e => setForm({ ...form, isNight: e.target.checked })} /> Night shift (ends next day)</label>

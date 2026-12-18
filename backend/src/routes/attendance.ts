@@ -24,6 +24,12 @@ router.post('/roster/assign', hrOnly, asyncHandler((req, res) => attendanceContr
 router.post('/roster/clear', hrOnly, asyncHandler((req, res) => attendanceController.clearAssignment(req, res)));
 router.post('/profile', hrOnly, asyncHandler((req, res) => attendanceController.setProfile(req, res)));
 
+// Who sees whom is decided in the controller: HR all, a manager their team
+router.get('/today', asyncHandler((req, res) => attendanceController.today(req, res)));
+router.get('/me', asyncHandler((req, res) => attendanceController.mine(req, res)));
+router.post('/punch', asyncHandler((req, res) => attendanceController.punch(req, res)));
+router.get('/swipes/:swipeId/proof', asyncHandler((req, res) => attendanceController.proof(req, res)));
+
 router.get('/swipes', asyncHandler((req, res) => attendanceController.getSwipes(req, res)));
 router.post('/swipes', hrOnly, asyncHandler((req, res) => attendanceController.addSwipe(req, res)));
 router.delete('/swipes/:swipeId', hrOnly, asyncHandler((req, res) => attendanceController.deleteSwipe(req, res)));

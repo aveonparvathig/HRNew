@@ -5,6 +5,8 @@ import { Button } from '../../components/Button';
 import { Icon } from '../../components/Layout/nav';
 import { toast, confirmDialog } from '../../components/feedback';
 import { formatDate } from '../../utils/format';
+import { SOURCE_SHORT, sourceLabel } from '../../utils/attendanceLive';
+import PunchProofModal from '../../components/PunchProofModal';
 
 const thisMonth = new Date().toISOString().slice(0, 7);
 const hhmm = (mins: number) => `${Math.floor(mins / 60)}h ${String(mins % 60).padStart(2, '0')}m`;
@@ -25,6 +27,7 @@ export default function Swipes() {
   const [importText, setImportText] = useState('');
   const [useKeys, setUseKeys] = useState(false);
   const [importResult, setImportResult] = useState<any>(null);
+  const [proof, setProof] = useState<string | null>(null);
 
   useEffect(() => { attendanceAPI.getMeta().then(r => setMeta(r.data)).catch(() => {}); }, []);
 
@@ -109,10 +112,16 @@ export default function Swipes() {
                       <div className="cluster la-gap-4">
                         {d.swipes.map((s: any) => (
                           <button type="button" key={s.id} className={`badge la-swipe-chip ${s.direction === 'IN' ? 'badge-success' : 'badge-neutral'}`}
-                            title={`${DIRECTION[s.direction] || s.direction}${s.nextDay ? ' · next day' : ''} · ${s.source} — click to remove`}
-                            aria-label={`${s.time}${s.nextDay ? ' next day' : ''} ${DIRECTION[s.direction] || s.direction}, remove`}
+                            title={`${DIRECTION[s.direction] || s.direction}${s.nextDay ? ' · next day' : ''} · ${sourceLabel(s.source)} — click to remove`}
+                            aria-label={`${s.time}${s.nextDay ? ' next day' : ''} ${DIRECTION[s.direction] || s.direction}, ${sourceLabel(s.source)}, remove`}
                             onClick={() => removeSwipe(s.id)}>
                             {s.time}{s.nextDay && ' +1'} <span aria-hidden="true">{ARROW[s.direction] || ''}</span>
+                            <span className="la-swipe-src">{SOURCE_SHORT[s.source] || s.source}</span>
+                          </button>
+                        ))}
+                        {d.swipes.filter((s: any) => s.hasProof).map((s: any) => (
+                          <button type="button" key={`proof-${s.id}`} className="la-proof-btn" onClick={() => setProof(s.id)}>
+                            {s.time} photo and place
                           </button>
                         ))}
                       </div>
@@ -171,6 +180,7 @@ export default function Swipes() {
           <Button variant="accent" onClick={runImport} disabled={!importText.trim()}>Import</Button>
         </div>
       </Modal>
+      <PunchProofModal swipeId={proof} onClose={() => setProof(null)} />
     </>
   );
 }
