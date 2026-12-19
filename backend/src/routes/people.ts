@@ -71,6 +71,9 @@ router.post('/students/import', staffOnly, asyncHandler((req, res) => studentCon
 // Employee register export
 router.get('/export/employees.csv', staffOnly, asyncHandler((req, res) => peopleController.exportEmployeesCsv(req, res)));
 router.get('/export/employees.xlsx', staffOnly, asyncHandler((req, res) => peopleController.exportEmployeesXlsx(req, res)));
+// Export with the fields HR picks, for the employees shown on the People page
+router.get('/export/fields', staffOnly, asyncHandler((req, res) => peopleController.getExportFields(req, res)));
+router.post('/export/employees', staffOnly, asyncHandler((req, res) => peopleController.exportEmployeesCustom(req, res)));
 
 // People
 router.get('/', asyncHandler((req, res) => peopleController.getPeople(req, res)));

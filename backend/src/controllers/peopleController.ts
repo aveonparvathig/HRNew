@@ -18,6 +18,8 @@ import { letterTypesFor } from '../services/letters';
 import { removeStored } from '../services/fileStore';
 import { canSeeFullAadhaar, maskAadhaar, personalInput, profileData } from '../services/profileCalc';
 import { assertEmployeeCapacity } from '../services/limitGuards';
+import { DEFAULT_FIELD_KEYS, buildRows, exportFieldGroups, pickFields, toCsv } from '../services/peopleExport';
+import { sendWorkbook } from '../services/sheets';
 
 // EMPLOYEE role sees the people directory without money, bank, statutory
 // or government-ID fields — stripped server-side, never sent at all.
@@ -423,6 +425,48 @@ export const peopleController = {
     res.setHeader('Content-Disposition', `attachment; filename="employees-all-${today}.xlsx"`);
     await wb.xlsx.write(res);
     res.end();
+  },
+
+  // The fields HR can pick for the export, in their groups
+  async getExportFields(_req: any, res: Response) {
+    res.json({ groups: exportFieldGroups(), defaults: DEFAULT_FIELD_KEYS });
+  },
+
+  // The employees named in `ids`, in that order, with only the picked fields
+  async exportEmployeesCustom(req: any, res: Response) {
+    const orgId = req.user?.organizationId;
+    const fields = pickFields(req.body?.fields);
+    if (fields.length === 0) throw new AppError(400, 'Pick at least one field to export');
+    const ids: string[] = Array.isArray(req.body?.ids)
+      ? req.body.ids.filter((x: any) => typeof x === 'string') : [];
+    if (ids.length === 0) throw new AppError(400, 'There are no employees to export');
+    const format = req.body?.format === 'csv' ? 'csv' : 'xlsx';
+
+    const found = await prisma.person.findMany({
+      where: { organizationId: orgId, kind: 'CANDIDATE', isEmployee: true, id: { in: ids } },
+      omit: { photoData: true },
+      include: { manager: { select: { name: true } }, workLocation: { select: { name: true } } },
+    });
+    const byId = new Map(found.map(p => [p.id, p]));
+    const people = ids.map(id => byId.get(id)).filter(Boolean);
+    const { headers, rows } = buildRows(people, fields);
+    const today = new Date().toISOString().slice(0, 10);
+
+    if (format === 'csv') {
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="employees-${today}.csv"`);
+      res.send(toCsv(headers, rows));
+      return;
+    }
+    const Excel = await import('exceljs');
+    const wb = new Excel.Workbook();
+    const ws = wb.addWorksheet('Employees');
+    ws.addRow(headers);
+    ws.getRow(1).font = { bold: true };
+    for (const r of rows) ws.addRow(r);
+    ws.columns.forEach((c: any, i: number) => { c.width = Math.max(14, headers[i].length + 2); });
+    ws.views = [{ state: 'frozen', ySplit: 1 }];
+    await sendWorkbook(res, wb, `employees-${today}.xlsx`);
   },
 
   async exportEmployeesCsv(req: any, res: Response) {
