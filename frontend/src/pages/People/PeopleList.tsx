@@ -8,9 +8,9 @@ import {
   KpiGrid, KpiTile, SortChip, ChipRow, Segmented, TableCard, SortableTh, GroupRow, YesNoPill, KitIcon,
 } from '../../components/report';
 import PersonFormModal from '../../components/PersonFormModal';
+import ExportPeopleModal from './ExportPeopleModal';
 import { Button, ButtonLink } from '../../components/Button';
 import { Icon } from '../../components/Layout/nav';
-import apiClient from '../../api/client';
 import { formatDate, formatINR } from '../../utils/format';
 import { useRole } from '../../store/authStore';
 import { confirmDialog } from '../../components/feedback';
@@ -57,6 +57,7 @@ export default function PeopleList() {
   const [error, setError] = useState('');
   const [q, setQ] = useState('');
   const [modal, setModal] = useState<{ open: boolean; kind: string }>({ open: false, kind: 'CANDIDATE' });
+  const [exportOpen, setExportOpen] = useState(false);
 
   // The order, grouping and status filter live in the address, so a view
   // can be shared and survives a refresh
@@ -136,6 +137,8 @@ export default function PeopleList() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [allEmployees, missing, status, needle]);
   const ordered = useMemo(() => orderEmployees(employees, sort), [employees, sort]);
+  // The export takes the employees shown, in the order shown
+  const exportIds = useMemo(() => ordered.map(p => p.id), [ordered]);
   const rows = useMemo(() => (grouped
     ? groupByDesignation(ordered, p => p.id)
     : ordered.map(p => ({ kind: 'row' as const, key: p.id, row: p }))), [ordered, grouped]);
@@ -162,17 +165,8 @@ export default function PeopleList() {
         subtitle="The payroll master. Every active employee is picked up by the next run; candidates and interns are listed below."
         actions={canManagePeople && (
           <>
-            <Button icon="download" onClick={async () => {
-              const res = await apiClient.get('/people/export/employees.xlsx', { responseType: 'blob' });
-              const url = URL.createObjectURL(new Blob([res.data],
-                { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
-              const a = document.createElement('a');
-              a.href = url;
-              a.download = `employees-all-${new Date().toISOString().slice(0, 10)}.xlsx`;
-              a.click();
-              URL.revokeObjectURL(url);
-            }}>
-              Export Excel
+            <Button icon="download" onClick={() => setExportOpen(true)}>
+              Export
             </Button>
             <Button icon="plus" onClick={() => openAdd('INTERN')}>
               Add intern
@@ -185,6 +179,10 @@ export default function PeopleList() {
       />
 
       <ErrorAlert message={error} onDismiss={() => setError('')} />
+
+      {canManagePeople && (
+        <ExportPeopleModal open={exportOpen} onClose={() => setExportOpen(false)} ids={exportIds} />
+      )}
 
       {confirmations && confirmations.due.length > 0 && (
         <div className={`alert ${confirmations.overdue ? 'alert-warning' : 'alert-success'} pd-alert-top`}>

@@ -12,6 +12,11 @@ export const peopleAPI = {
     apiClient.post(`/people/${personId}/stage`, { stage }),
   deletePerson: (personId: string) => apiClient.delete(`/people/${personId}`),
 
+  // Export: the fields that can be picked, then the file for the people listed
+  getExportFields: () => apiClient.get('/people/export/fields'),
+  exportEmployees: (data: { fields: string[]; ids: string[]; format: 'xlsx' | 'csv' }) =>
+    apiClient.post('/people/export/employees', data, { responseType: 'blob' }),
+
   // Position history: designation, department, work location and grade over time
   getPositions: (personId: string) => apiClient.get(`/people/${personId}/positions`),
   changePosition: (personId: string, data: any) => apiClient.post(`/people/${personId}/positions`, data),
