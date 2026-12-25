@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { daySummary, isException, isRealDate, minToHHMM, dayStatus, monthTotals, workDateOf, liveStatus, todayTotals, type Punch, type ShiftTimes } from '../attendanceCalc';
+import { daySummary, isException, isRealDate, minToHHMM, dayStatus, monthTotals, workDateOf, statusToKeep, daysBeforeJoining, liveStatus, todayTotals, type Punch, type ShiftTimes } from '../attendanceCalc';
 
 const P = (time: string, direction: string): Punch => ({ time, direction });
 
@@ -109,8 +109,18 @@ describe('attendanceCalc.workDateOf', () => {
   const roster = (m: Record<string, ShiftTimes>, dflt: ShiftTimes | null = null) => (d: string) => m[d] ?? dflt;
 
   it('leaves day shifts and people without a shift alone', () => {
-    expect(workDateOf('2026-12-02', '00:30', roster({}, day))).toBe('2026-12-02');
-    expect(workDateOf('2026-12-02', '00:30', roster({}))).toBe('2026-12-02');
+    expect(workDateOf('2026-12-02', '04:00', roster({}, day))).toBe('2026-12-02');
+    expect(workDateOf('2026-12-02', '08:50', roster({}))).toBe('2026-12-02');
+  });
+  it('counts a finish after midnight towards the day before', () => {
+    expect(workDateOf('2026-11-13', '00:34', roster({}, day))).toBe('2026-11-12');
+    expect(workDateOf('2026-11-13', '00:34', roster({}))).toBe('2026-11-12');
+    expect(daySummary([P('08:44', 'AUTO'), { ...P('00:34', 'AUTO'), nextDay: true }])).toMatchObject({ firstIn: '08:44', lastOut: '00:34', workedMinutes: 950, complete: true });
+  });
+  it('but not someone arriving for an early shift', () => {
+    const early: ShiftTimes = { startTime: '04:00', endTime: '12:00' };
+    expect(workDateOf('2026-12-02', '03:45', roster({}, early))).toBe('2026-12-02');
+    expect(workDateOf('2026-12-02', '00:20', roster({}, { startTime: '00:30', endTime: '08:00' }))).toBe('2026-12-02');
   });
   it('counts the morning after a night shift towards the day it started', () => {
     const on = roster({}, night);
@@ -126,6 +136,23 @@ describe('attendanceCalc.workDateOf', () => {
   });
   it('treats a shift ending at midnight as ending that day', () => {
     expect(workDateOf('2026-12-02', '00:05', roster({}, { startTime: '15:00', endTime: '00:00' }))).toBe('2026-12-01');
+  });
+});
+
+describe('days left blank', () => {
+  it('leaves absences still to come blank, but not today or what is already known', () => {
+    expect(statusToKeep('ABSENT', '2026-12-26', null, '2026-12-25')).toBeNull();
+    expect(statusToKeep('ABSENT', '2026-12-25', null, '2026-12-25')).toBe('ABSENT');
+    expect(statusToKeep('WEEKOFF', '2026-12-27', null, '2026-12-25')).toBe('WEEKOFF');
+  });
+  it('leaves everything before joining blank, and counts it as unpaid', () => {
+    expect(statusToKeep('WEEKOFF', '2026-12-06', '2026-12-10', '2026-12-25')).toBeNull();
+    expect(statusToKeep('ABSENT', '2026-12-10', '2026-12-10', '2026-12-25')).toBe('ABSENT');
+    const dates = ['2026-12-08', '2026-12-09', '2026-12-10'];
+    expect(daysBeforeJoining(dates, '2026-12-10', () => false)).toBe(2);
+    expect(daysBeforeJoining(dates, '2026-12-10', d => d === '2026-12-09')).toBe(1); // set by HR
+    expect(daysBeforeJoining(dates, null, () => false)).toBe(0);
+    expect(daysBeforeJoining(dates, 'soon', () => false)).toBe(0);
   });
 });
 

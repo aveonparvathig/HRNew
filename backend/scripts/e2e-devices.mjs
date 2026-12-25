@@ -237,6 +237,24 @@ try {
   check('a file with no headings is refused', (await sheet({ file: Buffer.from('hello there').toString('base64') })).status, 400);
   await db.attendancePeriod.deleteMany({ where: { organizationId: org.id, month: '2026-09' } });
 
+  // Processing the month: late finishes, joiners, and days still to come
+  const joiner = await person('Joiner', { employeeNo: 'EMP090', joinDate: '2026-11-12' });
+  for (const [date, time] of [['2026-11-12', '08:44'], ['2026-11-13', '00:34'], ['2026-11-13', '08:13'], ['2026-11-13', '18:46']]) await api('POST', '/swipes', { personId: joiner.id, date, time, direction: 'AUTO' });
+  check('a finish after midnight counts on the day it began', (await api('GET', `/swipes?personId=${joiner.id}&month=2026-11`)).body.days.map(d => [d.date, d.summary.workedMinutes, d.summary.complete]), [['2026-11-12', 950, true], ['2026-11-13', 633, true]]);
+  const run = await db.payrollRun.create({ data: { organizationId: org.id, period: '2026-11', status: 'DRAFT' } });
+  const slip = await db.payslipEntry.create({ data: { organizationId: org.id, runId: run.id, personId: joiner.id, monthlyPackage: 30000, totalWorkingDays: 30 } });
+  await api('POST', '/process', { month: '2026-11' });
+  const joined = (await api('GET', '/muster?month=2026-11')).body.rows.find(r => r.personId === joiner.id);
+  check('days before joining are blank but counted as LOP', [Object.keys(joined.cells).sort()[0], joined.totals.attendanceLop], ['2026-11-12', 11 + joined.totals.absent]);
+  check('finalising sends the same LOP to the payslip', [(await api('POST', '/finalise', { month: '2026-11' })).body.payrollEntriesUpdated, (await db.payslipEntry.findUnique({ where: { id: slip.id } })).lopDays], [1, joined.totals.attendanceLop]);
+  await api('POST', '/reopen', { month: '2026-11' });
+  const ahead = `${new Date().getUTCFullYear() + 1}-02`;
+  await api('POST', '/process', { month: ahead });
+  const coming = (await api('GET', `/muster?month=${ahead}`)).body.rows.flatMap(r => Object.values(r.cells).map(c => c.status));
+  check('nobody is absent on a day still to come', [coming.includes('ABSENT'), coming.includes('WEEKOFF')], [false, true]);
+  await db.payrollRun.delete({ where: { id: run.id } });
+  await db.person.delete({ where: { id: joiner.id } });
+
   // Users on the reader
   const put = extra => api('PUT', `/devices/${device.id}`, { ...device, ...extra });
   const usersPage = async (token = hr) => (await api('GET', '/device-users', null, token)).body;

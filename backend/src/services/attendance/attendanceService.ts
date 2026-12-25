@@ -1,10 +1,10 @@
 import { prisma } from '../../config/database';
 import { AppError } from '../../middleware/errorHandler';
 import { settingsFor } from '../leave/leaveService';
-import { addDays, daySummary, dayStatus, isRealDate, monthTotals, workDateOf, type Punch } from '../attendanceCalc';
+import { addDays, daysBeforeJoining, daySummary, dayStatus, isRealDate, monthTotals, statusToKeep, workDateOf, type Punch } from '../attendanceCalc';
 import { recomputeEntry } from '../payroll/arrears';
 import { removeStored } from '../fileStore';
-import { directionFor, isAttlogFile, parseAttlogFile } from './punchFormat';
+import { directionFor, isAttlogFile, localTime, parseAttlogFile } from './punchFormat';
 import { readPunchRows, type PunchGrid } from './punchSheet';
 import { buildMatcher } from './punchMatch';
 import { buildWeekOffPredicate, sanitizeWeekOffRules, type WeekOffRule } from '../weekOff';
@@ -21,6 +21,7 @@ export function effectiveOff(
   return { weekOffDays: settings.weekOffDays, weekOffRules: sanitizeWeekOffRules(settings.weekOffRules) };
 }
 
+const IST_MINUTES = 330; // punches are on Indian time throughout
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
@@ -381,11 +382,12 @@ export async function periodStatus(organizationId: string, month: string): Promi
 // preserving manual overrides. Idempotent.
 export async function processMonth(organizationId: string, month: string) {
   const { first, last, dates } = monthRange(month);
+  const today = localTime(new Date(), IST_MINUTES).date;
   const shiftFor = await loadShiftLookup(organizationId, first, last);
   const [employees, settings, holidays, swipes, leaves, overrides] = await Promise.all([
     prisma.person.findMany({
       where: { organizationId, kind: 'CANDIDATE', isEmployee: true, employmentStatus: { notIn: ['RESIGNED', 'TERMINATED'] } },
-      select: { id: true, workLocationId: true, attendanceProfile: { select: { weekOffDays: true, weekOffRules: true } } },
+      select: { id: true, joinDate: true, workLocationId: true, attendanceProfile: { select: { weekOffDays: true, weekOffRules: true } } },
     }),
     settingsFor(organizationId),
     prisma.holiday.findMany({ where: { organizationId, date: { gte: first, lte: last } }, select: { date: true, workLocationId: true } }),
@@ -422,7 +424,8 @@ export async function processMonth(organizationId: string, month: string) {
         workedMinutes: worked,
         shiftMinutes: shift ? shift.workHours * 60 : 0,
       });
-      rows.push({ organizationId, personId: e.id, date, status, workedMinutes: worked, shiftCode: shift?.code || '', source: 'COMPUTED' });
+      const kept = statusToKeep(status, date, e.joinDate, today);
+      if (kept) rows.push({ organizationId, personId: e.id, date, status: kept, workedMinutes: worked, shiftCode: shift?.code || '', source: 'COMPUTED' });
     }
   }
   await prisma.attendanceDay.deleteMany({ where: { organizationId, date: { gte: first, lte: last }, source: 'COMPUTED' } });
@@ -432,11 +435,11 @@ export async function processMonth(organizationId: string, month: string) {
 
 // The muster grid: each employee's daily status + monthly totals.
 export async function getMuster(organizationId: string, month: string) {
-  const { first, last } = monthRange(month);
+  const { first, last, dates } = monthRange(month);
   const [employees, days, status] = await Promise.all([
     prisma.person.findMany({
       where: { organizationId, kind: 'CANDIDATE', isEmployee: true, employmentStatus: { notIn: ['RESIGNED', 'TERMINATED'] } },
-      orderBy: { name: 'asc' }, select: { id: true, name: true, employeeNo: true },
+      orderBy: { name: 'asc' }, select: { id: true, name: true, employeeNo: true, joinDate: true },
     }),
     prisma.attendanceDay.findMany({ where: { organizationId, date: { gte: first, lte: last } }, select: { personId: true, date: true, status: true, source: true } }),
     periodStatus(organizationId, month),
@@ -448,7 +451,8 @@ export async function getMuster(organizationId: string, month: string) {
     rows: employees.map(e => {
       const cells = byPerson[e.id] || {};
       const totals = monthTotals(Object.values(cells).map(c => c.status));
-      return { personId: e.id, name: e.name, employeeNo: e.employeeNo, cells, totals };
+      if (days.length) totals.attendanceLop += daysBeforeJoining(dates, e.joinDate, d => d in cells);
+      return { personId: e.id, name: e.name, employeeNo: e.employeeNo, joinDate: e.joinDate, cells, totals };
     }),
   };
 }
@@ -478,13 +482,15 @@ export async function finalisePeriod(organizationId: string, month: string) {
   const run = await prisma.payrollRun.findFirst({ where: { organizationId, period: month, status: 'DRAFT' } });
   let pushed = 0;
   if (run) {
-    const { first, last } = monthRange(month);
-    const days = await prisma.attendanceDay.findMany({ where: { organizationId, date: { gte: first, lte: last } }, select: { personId: true, status: true } });
-    const byPerson: Record<string, string[]> = {};
-    for (const d of days) (byPerson[d.personId] = byPerson[d.personId] || []).push(d.status);
-    const entries = await prisma.payslipEntry.findMany({ where: { organizationId, runId: run.id }, select: { id: true, personId: true, lopDays: true, attendanceLopDays: true } });
+    const { first, last, dates } = monthRange(month);
+    const days = await prisma.attendanceDay.findMany({ where: { organizationId, date: { gte: first, lte: last } }, select: { personId: true, date: true, status: true } });
+    const byPerson: Record<string, Record<string, string>> = {};
+    for (const d of days) (byPerson[d.personId] = byPerson[d.personId] || {})[d.date] = d.status;
+    const entries = await prisma.payslipEntry.findMany({ where: { organizationId, runId: run.id }, select: { id: true, personId: true, lopDays: true, attendanceLopDays: true, person: { select: { joinDate: true } } } });
     for (const e of entries) {
-      const t = monthTotals(byPerson[e.personId] || []);
+      const statuses = byPerson[e.personId] || {};
+      const t = monthTotals(Object.values(statuses));
+      t.attendanceLop += daysBeforeJoining(dates, e.person.joinDate, d => d in statuses);
       const newLop = r2(Math.max(0, e.lopDays - e.attendanceLopDays + t.attendanceLop));
       await recomputeEntry(organizationId, e.id, {
         lopDays: newLop, attendanceLopDays: r2(t.attendanceLop), attendancePresentDays: r2(t.presentDays),
