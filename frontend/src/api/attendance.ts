@@ -21,6 +21,8 @@ export const attendanceAPI = {
   addSwipe: (data: any) => apiClient.post('/attendance/swipes', data),
   deleteSwipe: (swipeId: string) => apiClient.delete(`/attendance/swipes/${swipeId}`),
   importSwipes: (text: string, useKeys: boolean) => apiClient.post('/attendance/swipes/import', { text, useKeys }),
+  importSwipeSheet: (file: string, useKeys: boolean, commit: boolean) =>
+    apiClient.post('/attendance/swipes/import-sheet', { file, useKeys, commit }),
   getExceptions: (month?: string) => apiClient.get('/attendance/exceptions', { params: month ? { month } : {} }),
 
   getDevices: () => apiClient.get('/attendance/devices'),

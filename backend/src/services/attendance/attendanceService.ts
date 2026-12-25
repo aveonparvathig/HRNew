@@ -5,6 +5,7 @@ import { addDays, daySummary, dayStatus, isRealDate, monthTotals, workDateOf, ty
 import { recomputeEntry } from '../payroll/arrears';
 import { removeStored } from '../fileStore';
 import { directionFor, isAttlogFile, parseAttlogFile } from './punchFormat';
+import { readPunchRows, type PunchGrid } from './punchSheet';
 import { buildMatcher } from './punchMatch';
 import { buildWeekOffPredicate, sanitizeWeekOffRules, type WeekOffRule } from '../weekOff';
 
@@ -214,11 +215,24 @@ export async function loadMatcher(organizationId: string) {
 
 export interface NewPunch { personId: string; date: string; time: string; direction: string }
 
-// Save many punches, from a file or a reader. Ones already on record are
-// counted, not repeated; ones in a finalised month are handed back.
-export async function savePunches<T extends NewPunch>(organizationId: string, punches: T[], source: 'IMPORT' | 'DEVICE' | 'MOBILE', deviceId = '') {
-  const locked: { punch: T; month: string }[] = [];
-  if (!punches.length) return { created: 0, duplicates: 0, locked };
+// The punches with nothing recorded for that person at that minute, whatever its
+// direction. A locked month only matters for these: a reader that sends
+// everything again must not fill HR's list with recorded punches.
+export async function notYetRecorded<T extends NewPunch>(organizationId: string, punches: T[]): Promise<T[]> {
+  if (!punches.length) return [];
+  const dates = punches.map(p => p.date).sort();
+  const have = await prisma.swipe.findMany({
+    where: { organizationId, personId: { in: [...new Set(punches.map(p => p.personId))] }, date: { gte: dates[0], lte: dates[dates.length - 1] } },
+    select: { personId: true, date: true, time: true },
+  });
+  const keys = new Set(have.map(s => `${s.personId}|${s.date}|${s.time}`));
+  return punches.filter(p => !keys.has(`${p.personId}|${p.date}|${p.time}`));
+}
+
+// Which punches count towards a finalised month, and so can't be saved.
+async function splitLocked<T extends NewPunch>(organizationId: string, punches: T[]) {
+  const open: T[] = [], locked: { punch: T; month: string }[] = [];
+  if (!punches.length) return { open, locked };
   let first = punches[0].date, last = first;
   for (const { date } of punches) { if (date < first) first = date; if (date > last) last = date; }
   const [shiftFor, periods] = await Promise.all([
@@ -226,13 +240,19 @@ export async function savePunches<T extends NewPunch>(organizationId: string, pu
     prisma.attendancePeriod.findMany({ where: { organizationId, status: 'FINALISED' }, select: { month: true } }),
   ]);
   const lockedMonths = new Set(periods.map(p => p.month));
-  const rows: any[] = [];
   for (const punch of punches) {
-    const { personId, date, time, direction } = punch;
-    const month = workDateOf(date, time, shiftFor(personId)).slice(0, 7);
+    const month = workDateOf(punch.date, punch.time, shiftFor(punch.personId)).slice(0, 7);
     if (lockedMonths.has(month)) locked.push({ punch, month });
-    else rows.push({ organizationId, personId, date, time, direction, source, deviceId });
+    else open.push(punch);
   }
+  return { open, locked };
+}
+
+// Save many punches, from a file or a reader. Ones already on record are
+// counted, not repeated; ones in a finalised month are handed back.
+export async function savePunches<T extends NewPunch>(organizationId: string, punches: T[], source: 'IMPORT' | 'DEVICE' | 'MOBILE', deviceId = '') {
+  const { open, locked } = await splitLocked(organizationId, punches);
+  const rows = open.map(({ personId, date, time, direction }) => ({ organizationId, personId, date, time, direction, source, deviceId }));
   let created = 0;
   for (let i = 0; i < rows.length; i += 2000) {
     created += (await prisma.swipe.createMany({ data: rows.slice(i, i + 2000), skipDuplicates: true })).count;
@@ -281,6 +301,54 @@ export async function importSwipes(organizationId: string, text: string, useKeys
   for (const { punch, month } of locked) skipped.push({ line: punch.line, reason: `attendance for ${month} is finalised` });
   skipped.sort((a, b) => a.line - b.line);
   return { created, duplicates, skipped };
+}
+
+// Import an Excel log with one row per punch. Without `commit` nothing is saved
+// and the reply says what would be. A punch already on record at that minute is
+// left alone whatever its direction, so a log from a reader that also sends its
+// punches here is not doubled.
+export async function importSwipeSheet(organizationId: string, grid: PunchGrid, opts: { useKeys: boolean; commit: boolean }, now = new Date()) {
+  const sheet = readPunchRows(grid, opts.useKeys, now);
+  if ('problem' in sheet) throw new AppError(400, sheet.problem);
+
+  const matcher = await loadMatcher(organizationId);
+  const unmatched = new Map<string, { id: string; reason: 'UNKNOWN' | 'AMBIGUOUS'; count: number }>();
+  const skipped = new Map<string, { reason: string; count: number; rows: number[] }>();
+  const skip = (row: number, reason: string) => {
+    const s = skipped.get(reason) ?? { reason, count: 0, rows: [] };
+    s.count++;
+    if (s.rows.length < 5) s.rows.push(row);
+    skipped.set(reason, s);
+  };
+  for (const s of sheet.skipped) skip(s.row, s.reason);
+
+  const matched = new Map<string, NewPunch & { row: number }>();
+  let known = 0, firstDate = '', lastDate = '';
+  for (const { row, userId, date, time, direction } of sheet.punches) {
+    if (!firstDate || date < firstDate) firstDate = date;
+    if (date > lastDate) lastDate = date;
+    const m = sheet.byEmployeeCode ? matcher.forImport(userId) : matcher.forDevice(userId);
+    if ('reason' in m) {
+      const u = unmatched.get(userId) ?? { id: userId, reason: m.reason, count: 0 };
+      u.count++;
+      unmatched.set(userId, u);
+      continue;
+    }
+    known++;
+    const at = `${m.personId}|${date}|${time}`;
+    if (!matched.has(at)) matched.set(at, { row, personId: m.personId, date, time, direction });
+  }
+
+  const fresh = await notYetRecorded(organizationId, [...matched.values()]);
+  const { open, locked } = await splitLocked(organizationId, fresh);
+  for (const { punch, month } of locked) skip(punch.row, `attendance for ${month} is finalised`);
+  const created = opts.commit ? (await savePunches(organizationId, open, 'IMPORT')).created : open.length;
+  return {
+    saved: opts.commit, columns: sheet.columns, firstDate, lastDate,
+    created, duplicates: known - locked.length - created,
+    unmatched: [...unmatched.values()].sort((a, b) => b.count - a.count),
+    skipped: [...skipped.values()],
+  };
 }
 
 // Days this month with punches that don't pair up cleanly (attendance exceptions).

@@ -1,9 +1,10 @@
 import { Response } from 'express';
 import { prisma } from '../config/database';
 import { AppError } from '../middleware/errorHandler';
+import { readPunchSheet } from '../services/sheets';
 import {
   ensureDefaultShifts, getRoster, assignShifts, clearAssignment, setProfile,
-  getSwipeDays, addSwipe, deleteSwipe, importSwipes, swipeExceptions,
+  getSwipeDays, addSwipe, deleteSwipe, importSwipes, importSwipeSheet, swipeExceptions,
   processMonth, getMuster, overrideDay, finalisePeriod, reopenPeriod, periodStatus,
 } from '../services/attendance/attendanceService';
 import { ATTENDANCE_STATUSES, isRealDate } from '../services/attendanceCalc';
@@ -233,6 +234,11 @@ export const attendanceController = {
     if (!text.trim()) throw new AppError(400, 'Paste the swipe data or pick a file');
     const result = await importSwipes(orgId, text, Boolean(req.body.useKeys));
     res.json(result);
+  },
+
+  async importSwipeSheet(req: any, res: Response) {
+    const grid = await readPunchSheet(req.body.file);
+    res.json(await importSwipeSheet(req.user?.organizationId, grid, { useKeys: Boolean(req.body.useKeys), commit: req.body.commit === true }));
   },
 
   async exceptions(req: any, res: Response) {

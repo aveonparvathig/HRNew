@@ -133,7 +133,7 @@ export default function Devices() {
       <div className="card">
         {devices.length === 0 ? (
           <EmptyState icon="◷" title="No devices yet"
-            message="Add an eSSL or ZKTeco reader that has a Cloud Server (ADMS) menu. For others, import the file they save to USB under Swipes."
+            message="Add an eSSL or ZKTeco reader that has a Cloud Server (ADMS) menu. For others, import the file they save to USB, or an Excel log from their software, under Swipes."
             action={<Button variant="accent" icon="plus" onClick={openAdd}>Add device</Button>} />
         ) : (
           <div className="table-wrap">
@@ -247,7 +247,7 @@ export default function Devices() {
               <li>Each person's user ID on the device must be their Biometric ID here, or their employee code if they have no Biometric ID. Use the same ID on every device.</li>
               <li>Make a test punch and check that the time shown under Last punch is right.</li>
               {setup.requireKey && <li>If the device can't take an address this long, edit it here and turn off the secret.</li>}
-              {SERVER.startsWith('https:') && <li>Older devices can't use HTTPS and won't connect to this address directly. Ask whoever runs your server, or import the device's USB file under Swipes.</li>}
+              {SERVER.startsWith('https:') && <li>Older devices can't use HTTPS and won't connect to this address directly. Ask whoever runs your server, or import the device's USB file or an Excel log under Swipes.</li>}
             </ul>
             <div className="form-actions">
               {setup.requireKey && <Button variant="ghost" onClick={() => newSecret(setup)}>New secret</Button>}

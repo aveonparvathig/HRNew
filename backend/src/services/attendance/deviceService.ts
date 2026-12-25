@@ -4,7 +4,7 @@ import type { AttendanceDevice } from '@prisma/client';
 import { prisma } from '../../config/database';
 import { AppError } from '../../middleware/errorHandler';
 import { isRealDate } from '../attendanceCalc';
-import { loadMatcher, savePunches, type NewPunch } from './attendanceService';
+import { loadMatcher, notYetRecorded, savePunches, type NewPunch } from './attendanceService';
 import { clockIsWrong, directionFor, DIRECTION_MODES, isStamp, parseAttlog } from './punchFormat';
 import { looseId } from './punchMatch';
 
@@ -74,19 +74,6 @@ export async function admitDevice(serial: string, key: string, ip: string): Prom
 // --- Punches from a reader -------------------------------------------------
 
 type Held = { userId: string; date: string; time: string; direction: string; reason: string };
-
-// A locked month only matters for punches it doesn't already have: a reader
-// that sends everything again must not fill HR's list with recorded punches.
-async function notYetRecorded<T extends NewPunch>(organizationId: string, punches: T[]): Promise<T[]> {
-  if (!punches.length) return [];
-  const dates = punches.map(p => p.date).sort();
-  const have = await prisma.swipe.findMany({
-    where: { organizationId, personId: { in: [...new Set(punches.map(p => p.personId))] }, date: { gte: dates[0], lte: dates[dates.length - 1] } },
-    select: { personId: true, date: true, time: true },
-  });
-  const keys = new Set(have.map(s => `${s.personId}|${s.date}|${s.time}`));
-  return punches.filter(p => !keys.has(`${p.personId}|${p.date}|${p.time}`));
-}
 
 // Store one ATTLOG upload. Safe to repeat: a reader sends the same punches
 // again whenever it misses our reply. Throws only when the database fails, so
