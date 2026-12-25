@@ -216,7 +216,7 @@ export const attendanceController = {
     if (!isRealDate(str(b.date))) throw new AppError(400, 'Pick a valid date');
     if (!TIME.test(str(b.time))) throw new AppError(400, 'Enter a valid time (HH:MM)');
     const direction = str(b.direction).toUpperCase();
-    if (!['IN', 'OUT'].includes(direction)) throw new AppError(400, 'Direction must be IN or OUT');
+    if (!['IN', 'OUT', 'AUTO'].includes(direction)) throw new AppError(400, 'Direction must be IN, OUT or AUTO');
     const swipe = await addSwipe(orgId, person.id, str(b.date), str(b.time), direction, 'MANUAL', str(b.note));
     res.status(201).json(swipe);
   },

@@ -22,17 +22,25 @@ export function addDays(date: string, n: number): string {
 export interface ShiftTimes { startTime: string; endTime: string }
 export type ShiftOn = (date: string) => ShiftTimes | null;
 
+// On a day shift, or with no shift, a punch before this is a late finish from
+// the day before, not an early start.
+const LATE_FINISH = 4 * 60;
+// ...unless that day's shift starts early: nobody is this much ahead of it.
+const EARLY_ARRIVAL = 2 * 60;
+
 // The date a punch counts towards. A shift that ends at or before its own start
 // time runs past midnight, so the next morning's punches belong to the day it
 // started. The line between the two days is halfway from that shift's end to
 // the next day's start, which leaves room for overtime and early arrivals.
 export function workDateOf(date: string, time: string, shiftOn: ShiftOn): string {
   const before = addDays(date, -1);
-  const night = shiftOn(before);
-  if (!night) return date;
-  const start = toMin(night.startTime), end = toMin(night.endTime);
-  if (end > start) return date;
-  const nextStart = toMin((shiftOn(date) ?? night).startTime);
+  const night = shiftOn(before), today = shiftOn(date);
+  const start = night ? toMin(night.startTime) : 0, end = night ? toMin(night.endTime) : 0;
+  if (!night || end > start) {
+    const latest = today ? Math.min(LATE_FINISH, toMin(today.startTime) - EARLY_ARRIVAL) : LATE_FINISH;
+    return toMin(time) < latest ? before : date;
+  }
+  const nextStart = toMin((today ?? night).startTime);
   const cutoff = nextStart > end ? (end + nextStart) / 2 : end;
   return toMin(time) <= cutoff ? before : date;
 }
@@ -124,6 +132,25 @@ export function dayStatus(i: DayStatusInput): AttendanceStatus {
   if (i.workedMinutes >= need * 0.75) return 'PRESENT';
   if (i.workedMinutes >= need * 0.25) return 'HALF_DAY';
   return 'ABSENT';
+}
+
+// The status to keep for a day, or null to leave it blank: before the person
+// joined, or an absence on a day still to come. Holidays, week-offs and approved
+// leave ahead are already known, so they stay.
+export function statusToKeep(status: AttendanceStatus, date: string, joinDate: string | null | undefined, today: string): AttendanceStatus | null {
+  if (beforeJoining(date, joinDate)) return null;
+  return status === 'ABSENT' && date > today ? null : status;
+}
+
+export function beforeJoining(date: string, joinDate: string | null | undefined): boolean {
+  const joined = joinDate?.slice(0, 10) ?? '';
+  return isRealDate(joined) && date < joined;
+}
+
+// Days of the month before the person joined, less any HR set by hand. Payroll
+// pays the whole month less LOP, so these must reach it as LOP.
+export function daysBeforeJoining(dates: string[], joinDate: string | null | undefined, hasStatus: (date: string) => boolean): number {
+  return dates.filter(d => beforeJoining(d, joinDate) && !hasStatus(d)).length;
 }
 
 // Roll month statuses into totals. attendanceLop counts unauthorised absence

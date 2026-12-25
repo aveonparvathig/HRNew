@@ -58,7 +58,7 @@ export default function Swipes() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [addOpen, setAddOpen] = useState(false);
-  const [form, setForm] = useState<any>({ date: '', time: '', direction: 'IN' });
+  const [form, setForm] = useState<any>({ date: '', time: '', direction: 'AUTO' });
   const [importOpen, setImportOpen] = useState(false);
   const [importText, setImportText] = useState('');
   const [useKeys, setUseKeys] = useState(false);
@@ -92,7 +92,7 @@ export default function Swipes() {
     e.preventDefault();
     try {
       await attendanceAPI.addSwipe({ personId, ...form, direction: form.direction });
-      setAddOpen(false); setForm({ date: '', time: '', direction: 'IN' }); load();
+      setAddOpen(false); setForm({ date: '', time: '', direction: 'AUTO' }); load();
     } catch (err: any) { toast.error(err.response?.data?.error || 'Could not add swipe'); }
   };
 
@@ -159,7 +159,7 @@ export default function Swipes() {
         actions={
           <>
             <Button onClick={openImport}>Import</Button>
-            {personId && <Button variant="accent" icon="plus" onClick={() => { setForm({ date: `${month}-01`, time: '', direction: 'IN' }); setAddOpen(true); }}>Add swipe</Button>}
+            {personId && <Button variant="accent" icon="plus" onClick={() => { setForm({ date: `${month}-01`, time: '', direction: 'AUTO' }); setAddOpen(true); }}>Add swipe</Button>}
           </>
         } />
       <ErrorAlert message={error} onDismiss={() => setError('')} />
@@ -223,12 +223,12 @@ export default function Swipes() {
       </div>
 
       <Modal title="Add swipe" open={addOpen} onClose={() => setAddOpen(false)}>
-        <p className="modal-lede">Use the actual date of the punch. A night shift's morning OUT is counted on the day the shift started.</p>
+        <p className="modal-lede">Use the actual date of the punch. A night shift's morning OUT, or a late finish before 4 am, is counted on the day the work started.</p>
         <form onSubmit={addSwipe}>
           <div className="form-grid mb-14">
             <div className="field"><label htmlFor="la-swipe-date">Date *</label><input id="la-swipe-date" className="input" type="date" required value={form.date} onChange={e => setForm({ ...form, date: e.target.value })} /></div>
             <div className="field"><label htmlFor="la-swipe-time">Time *</label><input id="la-swipe-time" className="input" type="time" required value={form.time} onChange={e => setForm({ ...form, time: e.target.value })} /></div>
-            <div className="field"><label htmlFor="la-swipe-dir">Direction</label><select id="la-swipe-dir" className="select" value={form.direction} onChange={e => setForm({ ...form, direction: e.target.value })}><option value="IN">IN</option><option value="OUT">OUT</option></select></div>
+            <div className="field"><label htmlFor="la-swipe-dir">Direction</label><select id="la-swipe-dir" className="select" value={form.direction} onChange={e => setForm({ ...form, direction: e.target.value })}><option value="AUTO">Work it out: first is IN, last is OUT</option><option value="IN">IN</option><option value="OUT">OUT</option></select></div>
           </div>
           <div className="form-actions">
             <Button variant="ghost" onClick={() => setAddOpen(false)}>Cancel</Button>

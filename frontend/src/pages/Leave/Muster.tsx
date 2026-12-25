@@ -98,7 +98,7 @@ export default function Muster() {
                       return (
                         <td key={d} className={`muster-cell${st ? ' st-' + st : ''}${c?.source === 'OVERRIDE' ? ' ovr' : ''}${finalised ? ' la-locked' : ''}`}
                           onClick={finalised ? undefined : () => setCell({ personId: r.personId, name: r.name, date, status: st })}
-                          title={st ? `${st}${c.source === 'OVERRIDE' ? ' (override)' : ''}` : ''}>
+                          title={st ? `${st}${c.source === 'OVERRIDE' ? ' (override)' : ''}` : r.joinDate && date < r.joinDate ? 'Before joining, not paid' : ''}>
                           {st ? CODE[st] : ''}
                         </td>
                       );
@@ -118,7 +118,7 @@ export default function Muster() {
             <span><b className="muster-swatch st-LOP">LP</b> unpaid leave</span>
             <span><b className="muster-swatch st-WEEKOFF">WO</b> week-off</span>
             <span><b className="muster-swatch st-HOLIDAY">H</b> holiday</span>
-            <span>“P” column = paid days · “LOP” = unauthorised-absence days fed to payroll. {finalised ? 'Finalised — reopen to edit.' : 'Click a cell to override.'}</span>
+            <span>“P” column = paid days · “LOP” = unauthorised absence, and days before joining, fed to payroll. {finalised ? 'Finalised — reopen to edit.' : 'Click a cell to override.'}</span>
           </div>
         </>
       )}
