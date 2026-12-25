@@ -34,6 +34,7 @@ router.get('/swipes', asyncHandler((req, res) => attendanceController.getSwipes(
 router.post('/swipes', hrOnly, asyncHandler((req, res) => attendanceController.addSwipe(req, res)));
 router.delete('/swipes/:swipeId', hrOnly, asyncHandler((req, res) => attendanceController.deleteSwipe(req, res)));
 router.post('/swipes/import', hrOnly, asyncHandler((req, res) => attendanceController.importSwipes(req, res)));
+router.post('/swipes/import-sheet', hrOnly, asyncHandler((req, res) => attendanceController.importSwipeSheet(req, res)));
 router.get('/exceptions', hrOnly, asyncHandler((req, res) => attendanceController.exceptions(req, res)));
 
 router.get('/devices', hrOnly, asyncHandler((req, res) => deviceController.list(req, res)));

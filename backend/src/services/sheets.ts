@@ -2,6 +2,7 @@
 // plain rows, and writing the templates the imports start from.
 import { AppError } from '../middleware/errorHandler';
 import { SheetRow, textCell } from './importCalc';
+import { HEADING_ROWS, type PunchGrid } from './attendance/punchSheet';
 
 export const MAX_SHEET_BYTES = 5 * 1024 * 1024;
 export const MAX_SHEET_ROWS = 2000;
@@ -46,6 +47,32 @@ export async function readSheet(fileBase64: any): Promise<{ headers: string[]; r
     rows.push({ row: r, cells });
   }
   return { headers: headers.filter(Boolean), rows };
+}
+
+export const MAX_PUNCH_ROWS = 50000;
+const MAX_PUNCH_COLUMNS = 60;
+
+// The first sheet of a log saved by device software, .xlsx or .xls (which is
+// often a web page or tab-separated text by another name), as rows of plain
+// cells. Dates stay the numbers Excel keeps, so no time zone touches them.
+export async function readPunchSheet(fileBase64: any): Promise<PunchGrid> {
+  if (!fileBase64 || typeof fileBase64 !== 'string') throw new AppError(400, 'Attach the workbook');
+  const buffer = Buffer.from(fileBase64.replace(/^data:[^,]*,/, ''), 'base64');
+  if (buffer.length > MAX_SHEET_BYTES) throw new AppError(400, 'The workbook is too large. Keep it under 5 MB.');
+  const XLSX = await import('xlsx');
+  let wb: any;
+  try {
+    // raw: text files keep their dates as typed; read as day first later
+    wb = XLSX.read(buffer, { type: 'buffer', dense: true, raw: true, sheets: 0, sheetRows: MAX_PUNCH_ROWS + HEADING_ROWS + 1, cellHTML: false, cellFormula: false, cellText: false });
+  } catch {
+    throw new AppError(400, 'Could not read the workbook. Upload an Excel file (.xlsx or .xls) with no password.');
+  }
+  const cells: any[][] = wb.Sheets[wb.SheetNames[0]]?.['!data'] ?? [];
+  const rows = Array.from(cells, row => Array.from((row ?? []).slice(0, MAX_PUNCH_COLUMNS), (c: any) => (!c || c.t === 'e' || c.t === 'z' ? null : c.v ?? null)));
+  while (rows.length && rows[rows.length - 1].every(v => v === null || v === '')) rows.pop(); // formatted but empty
+  if (!rows.length) throw new AppError(400, 'The first sheet of the workbook is empty');
+  if (rows.length > MAX_PUNCH_ROWS + HEADING_ROWS) throw new AppError(400, `The sheet has more than ${MAX_PUNCH_ROWS} rows. Split it into smaller files.`);
+  return { rows, date1904: Boolean(wb.Workbook?.WBProps?.date1904) };
 }
 
 export interface TemplateColumn {

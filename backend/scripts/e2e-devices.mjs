@@ -205,6 +205,38 @@ try {
   check('stored with those directions', await swipes({ date: '2026-10-10' }), ['2026-10-10 09:01 IN IMPORT', '2026-10-10 18:01 OUT IMPORT']);
   check('CSV takes the Biometric ID or the code', (await api('POST', '/swipes/import', { text: '7,2026-10-11,09:00,IN\nEMP001,2026-10-11,18:00,OUT' })).body, { created: 2, duplicates: 0, skipped: [] });
 
+  // An Excel log
+  const XLSX = require('xlsx');
+  const workbook = (rows, bookType = 'xlsx') => {
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(rows), 'Log');
+    return XLSX.write(wb, { type: 'base64', bookType });
+  };
+  const sheetRows = [['Punch log'], ['User ID', 'Date/Time', 'State'],
+    ['7', '05/10/2026 09:02:30', 'C/Out'], ['7', '15/10/2026 09:00:00', 'C/In'], ['7', '15/10/2026 09:00:20', 'C/In'], ['7', '15/10/2026 06:05 PM', 'C/Out'],
+    ['77', '15/10/2026 09:00:00', 'C/In'], ['77', '15/10/2026 18:00:00', 'C/Out'], ['7', 'soon', 'C/In'], ['7', '01/09/2026 09:00', 'C/In']];
+  const sheet = (body, token) => api('POST', '/swipes/import-sheet', body, token);
+  await db.attendancePeriod.create({ data: { organizationId: org.id, month: '2026-09', status: 'FINALISED' } });
+  const before = await swipes();
+  const wanted = {
+    columns: { id: 'User ID', when: ['Date/Time'], direction: 'State' }, firstDate: '2026-09-01', lastDate: '2026-10-15', created: 2, duplicates: 2,
+    unmatched: [{ id: '77', reason: 'UNKNOWN', count: 2 }],
+    skipped: [{ reason: 'the date or time could not be read', count: 1, rows: [9] }, { reason: 'attendance for 2026-09 is finalised', count: 1, rows: [10] }],
+  };
+  const checked = await sheet({ file: workbook(sheetRows), useKeys: true });
+  check('Excel: checking says what would happen', checked.body, { saved: false, ...wanted });
+  check('and saves nothing', await swipes(), before);
+  check('an old .xls reads the same', (await sheet({ file: workbook(sheetRows, 'biff8'), useKeys: true })).body, checked.body);
+  check('Excel: importing saves it', (await sheet({ file: workbook(sheetRows), useKeys: true, commit: true })).body, { saved: true, ...wanted });
+  check('with the keys pressed', await swipes({ date: '2026-10-15' }), ['2026-10-15 09:00 IN IMPORT', '2026-10-15 18:05 OUT IMPORT']);
+  check('a punch the reader sent is not doubled by a different direction', (await swipes({ date: '2026-10-05', time: '09:02' })).length, 1);
+  const again = (await sheet({ file: workbook(sheetRows), commit: true })).body;
+  check('importing again adds nothing', [again.created, again.duplicates], [0, 4]);
+  check('an employee cannot import one', (await sheet({ file: workbook(sheetRows) }, emp)).status, 403);
+  check('another organization matches none of it', (await sheet({ file: workbook(sheetRows) }, otherHr)).body.created, 0);
+  check('a file with no headings is refused', (await sheet({ file: Buffer.from('hello there').toString('base64') })).status, 400);
+  await db.attendancePeriod.deleteMany({ where: { organizationId: org.id, month: '2026-09' } });
+
   // Users on the reader
   const put = extra => api('PUT', `/devices/${device.id}`, { ...device, ...extra });
   const usersPage = async (token = hr) => (await api('GET', '/device-users', null, token)).body;

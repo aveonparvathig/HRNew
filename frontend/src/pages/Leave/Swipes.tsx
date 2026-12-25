@@ -1,5 +1,6 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { attendanceAPI } from '../../api/attendance';
+import { readFileAsDataUri } from '../../api/files';
 import { PageHeader, EmptyState, LoadingBlock, ErrorAlert, Modal } from '../../components/ui';
 import { Button } from '../../components/Button';
 import { Icon } from '../../components/Layout/nav';
@@ -12,6 +13,41 @@ const thisMonth = new Date().toISOString().slice(0, 7);
 const hhmm = (mins: number) => `${Math.floor(mins / 60)}h ${String(mins % 60).padStart(2, '0')}m`;
 const DIRECTION: Record<string, string> = { IN: 'IN', OUT: 'OUT', AUTO: 'IN/OUT not stated' };
 const ARROW: Record<string, string> = { IN: '↓', OUT: '↑', AUTO: '↕' };
+
+const MAX_WORKBOOK_BYTES = 5 * 1024 * 1024;
+
+interface SheetResult {
+  saved: boolean;
+  columns: { id: string; when: string[]; direction: string };
+  firstDate: string; lastDate: string;
+  created: number; duplicates: number;
+  unmatched: { id: string; reason: string; count: number }[];
+  skipped: { reason: string; count: number; rows: number[] }[];
+}
+
+// What an Excel log holds, before and after it is imported
+function SheetSummary({ result: r }: { result: SheetResult }) {
+  const unmatched = r.unmatched.reduce((n, u) => n + u.count, 0);
+  return (
+    <div className="card la-import-result" role="status">
+      <div>
+        <strong className="num">{r.created}</strong> {r.saved ? 'swipe(s) imported' : 'new swipe(s) to import'}
+        {r.duplicates > 0 && `, ${r.duplicates} already recorded or repeated`}.
+      </div>
+      {r.firstDate && <div>Dates: <strong>{formatDate(r.firstDate)}{r.lastDate !== r.firstDate && ` – ${formatDate(r.lastDate)}`}</strong>{!r.saved && '. Check these are right: dates typed as text are read day first.'}</div>}
+      <div className="text-sm-muted">Columns read: {[r.columns.id, ...r.columns.when, r.columns.direction].filter(Boolean).join(', ')}</div>
+      {unmatched > 0 && (
+        <div className="la-import-gap">
+          <strong>{unmatched} swipe(s) {r.saved ? 'left out' : 'will be left out'}: no single employee has the ID.</strong>
+          {r.unmatched.slice(0, 8).map(u => <div key={u.id} className="text-sm-muted">ID {u.id}: {u.count} swipe(s){u.reason === 'AMBIGUOUS' && ', more than one employee has it'}</div>)}
+          {r.unmatched.length > 8 && <div className="text-sm-muted">and {r.unmatched.length - 8} more ID(s)</div>}
+          <div className="text-sm-muted">Set the Biometric ID on the employee's profile, then import this file again.</div>
+        </div>
+      )}
+      {r.skipped.map(s => <div key={s.reason} className="text-sm-muted">{s.count} row(s) skipped: {s.reason} (row {s.rows.join(', ')}{s.count > s.rows.length && '…'})</div>)}
+    </div>
+  );
+}
 
 export default function Swipes() {
   const [meta, setMeta] = useState<any>({ employees: [] });
@@ -27,6 +63,11 @@ export default function Swipes() {
   const [importText, setImportText] = useState('');
   const [useKeys, setUseKeys] = useState(false);
   const [importResult, setImportResult] = useState<any>(null);
+  const [sheet, setSheet] = useState<{ name: string; data: string } | null>(null);
+  const [sheetResult, setSheetResult] = useState<SheetResult | null>(null);
+  const [sheetError, setSheetError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const picked = useRef(0); // the latest file or setting; older replies are dropped
   const [proof, setProof] = useState<string | null>(null);
 
   useEffect(() => { attendanceAPI.getMeta().then(r => setMeta(r.data)).catch(() => {}); }, []);
@@ -61,7 +102,50 @@ export default function Swipes() {
     catch (err: any) { toast.error(err.response?.data?.error || 'Could not remove'); }
   };
 
+  const sendSheet = async (data: string, keys: boolean, commit: boolean) => {
+    const mine = ++picked.current;
+    setBusy(true); setSheetError('');
+    if (!commit) setSheetResult(null);
+    try {
+      const res = await attendanceAPI.importSwipeSheet(data, keys, commit);
+      if (commit) load();
+      if (mine === picked.current) setSheetResult(res.data);
+    } catch (err: any) {
+      const message = err.response?.data?.error || (commit ? 'Import failed' : 'Could not check the workbook');
+      if (mine === picked.current) setSheetError(message);
+    } finally { if (mine === picked.current) setBusy(false); }
+  };
+
+  const clearSheet = () => { picked.current++; setSheet(null); setSheetResult(null); setSheetError(''); setBusy(false); };
+
+  const openImport = () => { clearSheet(); setImportResult(null); setImportText(''); setUseKeys(false); setImportOpen(true); };
+
+  const pickFile = async (file?: File) => {
+    clearSheet();
+    setImportResult(null); setImportText('');
+    if (!file) return;
+    const mine = picked.current;
+    try {
+      if (!/\.xlsx?$/i.test(file.name)) {
+        const text = await file.text();
+        if (mine === picked.current) setImportText(text);
+        return;
+      }
+      if (file.size > MAX_WORKBOOK_BYTES) { setSheet({ name: file.name, data: '' }); setSheetError('The workbook is too large. Keep it under 5 MB.'); return; }
+      const data = await readFileAsDataUri(file);
+      if (mine !== picked.current) return;
+      setSheet({ name: file.name, data });
+      await sendSheet(data, useKeys, false);
+    } catch { toast.error('Could not read the file'); }
+  };
+
+  const changeKeys = (on: boolean) => {
+    setUseKeys(on);
+    if (sheet?.data) sendSheet(sheet.data, on, false);
+  };
+
   const runImport = async () => {
+    if (sheet) { await sendSheet(sheet.data, useKeys, true); return; }
     try {
       const res = await attendanceAPI.importSwipes(importText, useKeys);
       setImportResult(res.data);
@@ -74,7 +158,7 @@ export default function Swipes() {
       <PageHeader title="Swipes" subtitle="Clock-in / clock-out punches. Add manually or import from a device file."
         actions={
           <>
-            <Button onClick={() => { setImportResult(null); setImportText(''); setUseKeys(false); setImportOpen(true); }}>Import</Button>
+            <Button onClick={openImport}>Import</Button>
             {personId && <Button variant="accent" icon="plus" onClick={() => { setForm({ date: `${month}-01`, time: '', direction: 'IN' }); setAddOpen(true); }}>Add swipe</Button>}
           </>
         } />
@@ -153,22 +237,26 @@ export default function Swipes() {
         </form>
       </Modal>
 
-      <Modal title="Import swipes" open={importOpen} onClose={() => setImportOpen(false)}>
+      <Modal title="Import swipes" open={importOpen} onClose={() => { clearSheet(); setImportOpen(false); }}>
         <p className="modal-lede">
-          Pick the <code>attlog.dat</code> file a device saves to USB, or paste CSV rows: <code>ID, date (YYYY-MM-DD), time (HH:MM), direction (IN/OUT)</code>.
+          Pick an Excel log with one row per punch (headings such as User ID and Date/Time), or the <code>attlog.dat</code> file a device saves to USB. Or paste CSV rows: <code>ID, date (YYYY-MM-DD), time (HH:MM), direction (IN/OUT)</code>.
           The ID is the Biometric ID or employee code. A header row is skipped.
           Leave the direction blank to use each day's first punch as IN and its last as OUT.
         </p>
         <div className="field mb-14">
           <label htmlFor="la-swipe-file">File from the device</label>
-          <input id="la-swipe-file" className="input" type="file" accept=".dat,.txt,.csv"
-            onChange={e => { e.target.files?.[0]?.text().then(t => { setImportText(t); setImportResult(null); }).catch(() => toast.error('Could not read the file')); }} />
+          <input id="la-swipe-file" className="input" type="file" accept=".xlsx,.xls,.dat,.txt,.csv"
+            onChange={e => pickFile(e.target.files?.[0])} />
         </div>
-        <textarea className="input la-code-input" rows={7} aria-label="Swipe CSV rows" value={importText}
-          onChange={e => setImportText(e.target.value)} placeholder={'EMP001,2026-10-05,09:02,IN\nEMP001,2026-10-05,18:10,OUT'} />
+        {!sheet && <textarea className="input la-code-input" rows={7} aria-label="Swipe CSV rows" value={importText}
+          onChange={e => setImportText(e.target.value)} placeholder={'EMP001,2026-10-05,09:02,IN\nEMP001,2026-10-05,18:10,OUT'} />}
         <div className="cluster la-checks">
-          <label className="la-check-label"><input type="checkbox" checked={useKeys} onChange={e => setUseKeys(e.target.checked)} /> Staff press IN or OUT on the device (attlog.dat only)</label>
+          <label className="la-check-label"><input type="checkbox" checked={useKeys} disabled={busy} onChange={e => changeKeys(e.target.checked)} /> Staff press IN or OUT on the device (Excel and attlog.dat)</label>
         </div>
+        {sheet && busy && <p className="text-sm-muted" role="status">{sheetResult ? 'Importing' : 'Checking'} {sheet.name}…</p>}
+        {sheet && useKeys && sheetResult && !sheetResult.columns.direction && <p className="text-sm-muted">This file has no IN/OUT column, so it is worked out from each day's punches.</p>}
+        {sheetError && <div className="alert alert-error mb-14" role="alert"><span>{sheetError}</span></div>}
+        {sheetResult && <SheetSummary result={sheetResult} />}
         {importResult && (
           <div className="card la-import-result">
             <strong className="num">{importResult.created}</strong> swipe(s) imported{importResult.duplicates ? `, ${importResult.duplicates} already recorded` : ''}{importResult.skipped.length ? `, ${importResult.skipped.length} skipped` : ''}.
@@ -176,8 +264,8 @@ export default function Swipes() {
           </div>
         )}
         <div className="form-actions">
-          <Button variant="ghost" onClick={() => setImportOpen(false)}>Close</Button>
-          <Button variant="accent" onClick={runImport} disabled={!importText.trim()}>Import</Button>
+          <Button variant="ghost" onClick={() => { clearSheet(); setImportOpen(false); }}>Close</Button>
+          <Button variant="accent" onClick={runImport} loading={busy} disabled={busy || (sheet ? !sheetResult || sheetResult.saved || !sheetResult.created : !importText.trim())}>Import</Button>
         </div>
       </Modal>
       <PunchProofModal swipeId={proof} onClose={() => setProof(null)} />
