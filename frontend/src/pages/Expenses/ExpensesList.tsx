@@ -2,35 +2,32 @@ import { useState, useEffect, useCallback } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { expensesAPI } from '../../api/expenses';
 import {
-  PageHeader, StatCard, EmptyState, LoadingBlock, ErrorAlert, Modal,
+  PageHeader, StatCard, EmptyState, LoadingBlock, ErrorAlert, SuccessAlert,
 } from '../../components/ui';
 import { Button, ButtonLink } from '../../components/Button';
 import { Tabs } from '../../components/Tabs';
-import { formatINR, formatDate } from '../../utils/format';
+import { formatDate } from '../../utils/format';
+import { money } from '../../utils/expense';
+import ExpenseSettingsModal from './ExpenseSettingsModal';
+import ReportFormModal from './ReportFormModal';
 
 export const EXPENSE_STATUS_TONES: Record<string, string> = {
   DRAFT: 'badge-neutral', SUBMITTED: 'badge-info', APPROVED: 'badge-warning',
   REJECTED: 'badge-danger', REIMBURSED: 'badge-success',
 };
 
-const EMPTY = {
-  personId: '', title: '', businessPurpose: '', reportTo: '',
-  periodStart: '', periodEnd: '',
-};
-
 export default function ExpensesList() {
   const navigate = useNavigate();
   const [data, setData] = useState<any>(null);
-  const [meta, setMeta] = useState<any>({ categories: [], statuses: [], employees: [] });
+  const [meta, setMeta] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [q, setQ] = useState('');
   const [status, setStatus] = useState('');
   const [awaiting, setAwaiting] = useState(false);
   const [awaitingCount, setAwaitingCount] = useState(0);
-  const [showModal, setShowModal] = useState(false);
-  const [form, setForm] = useState<any>(EMPTY);
-  const [saving, setSaving] = useState(false);
+  const [dialog, setDialog] = useState<'' | 'new' | 'expense' | 'settings'>('');
+  const [success, setSuccess] = useState('');
 
   const fetchData = useCallback(async () => {
     try {
@@ -52,40 +49,33 @@ export default function ExpensesList() {
 
   useEffect(() => { fetchData(); }, [fetchData]);
 
-  const handleCreate = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setSaving(true);
-    try {
-      const res = await expensesAPI.createReport(form);
-      navigate(`/expenses/${res.data.id}`);
-    } catch (err: any) {
-      setError(err.response?.data?.error || 'Failed to create report');
-      setShowModal(false);
-    } finally {
-      setSaving(false);
-    }
-  };
-
   if (loading && !data) return <LoadingBlock label="Loading expenses…" />;
 
-  const openNew = () => { setForm(EMPTY); setShowModal(true); };
+  const openNew = () => setDialog('new');
 
   return (
     <>
       <PageHeader
         title="Travel and expenses"
         subtitle="Expense reports per employee — scan receipts, get reimbursed."
-        actions={<Button variant="accent" icon="plus" onClick={openNew}>New expense report</Button>}
+        actions={meta && (
+          <>
+            {!meta.ownOnly && <Button icon="sliders" onClick={() => setDialog('settings')}>Settings</Button>}
+            <Button onClick={openNew}>New report</Button>
+            <Button variant="accent" icon="plus" onClick={() => setDialog('expense')}>Add expense</Button>
+          </>
+        )}
       />
+      <SuccessAlert message={success} onDismiss={() => setSuccess('')} />
 
       <ErrorAlert message={error} onDismiss={() => setError('')} />
 
       {data && (
         <div className="stat-grid">
           <StatCard label="Reports" value={data.reports.length} icon="receipt" tone="primary" />
-          <StatCard label="Awaiting reimbursement" value={formatINR(data.pendingTotal)}
+          <StatCard label="Awaiting reimbursement" value={money(data.pendingTotal)}
             sub="Submitted + approved" icon="clock" tone="warning" />
-          <StatCard label="Reimbursed" value={formatINR(data.reimbursedTotal)} icon="checkCircle" tone="success" />
+          <StatCard label="Reimbursed" value={money(data.reimbursedTotal)} icon="checkCircle" tone="success" />
         </div>
       )}
 
@@ -104,7 +94,7 @@ export default function ExpensesList() {
           </div>
           <select className="select" aria-label="Status" value={status} onChange={e => setStatus(e.target.value)}>
             <option value="">All statuses</option>
-            {meta.statuses.map((s: any) => <option key={s.value} value={s.value}>{s.label}</option>)}
+            {meta?.statuses.map((s: any) => <option key={s.value} value={s.value}>{s.label}</option>)}
           </select>
         </div>
       )}
@@ -112,9 +102,9 @@ export default function ExpensesList() {
       <div className="card">
         {(data?.reports || []).length === 0 ? (
           <EmptyState icon="⌯" title={awaiting ? 'Nothing awaiting your approval' : q || status ? 'No matching reports' : 'No expense reports yet'}
-            message={awaiting ? 'Reports waiting for your sign-off will appear here.' : 'Create a report, then drop receipt photos on it — OCR fills the lines.'}
+            message={awaiting ? 'Reports waiting for your sign-off will appear here.' : 'Add an expense with its receipt. A photo or PDF fills in the details for you.'}
             action={!awaiting && !(q || status) && (
-              <Button icon="plus" onClick={openNew}>New expense report</Button>
+              <Button icon="plus" onClick={() => setDialog('expense')}>Add expense</Button>
             )} />
         ) : (
           <div className="table-wrap">
@@ -138,7 +128,10 @@ export default function ExpensesList() {
                       {r.periodStart ? `${formatDate(r.periodStart)} – ${r.periodEnd ? formatDate(r.periodEnd) : '…'}` : '—'}
                     </td>
                     <td className="num">{r.lineCount}</td>
-                    <td className="num re-strong">{formatINR(r.total)}</td>
+                    <td className="num re-strong">
+                      {money(r.total)}
+                      {r.reimbursable !== r.total && <div className="re-sub">{money(r.reimbursable)} to reimburse</div>}
+                    </td>
                     <td>
                       <span className={`badge ${EXPENSE_STATUS_TONES[r.status]}`}>
                         {r.status.toLowerCase()}
@@ -157,55 +150,14 @@ export default function ExpensesList() {
         )}
       </div>
 
-      <Modal title="New expense report" open={showModal} onClose={() => setShowModal(false)}>
-        <form onSubmit={handleCreate}>
-          <div className="field mb-14">
-            <label htmlFor="re-new-person">Employee *</label>
-            <select id="re-new-person" className="select" required value={form.personId}
-              onChange={e => setForm({ ...form, personId: e.target.value })}>
-              <option value="">Select employee…</option>
-              {meta.employees.map((e2: any) => (
-                <option key={e2.id} value={e2.id}>
-                  {e2.name}{e2.employeeNo ? ` (${e2.employeeNo})` : ''}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="field mb-14">
-            <label htmlFor="re-new-title">Report title *</label>
-            <input id="re-new-title" className="input" required autoFocus placeholder="e.g. Chennai client visit — Feb 2026"
-              value={form.title} onChange={e => setForm({ ...form, title: e.target.value })} />
-          </div>
-          <div className="form-grid mb-14">
-            <div className="field">
-              <label htmlFor="re-new-start">Period start</label>
-              <input id="re-new-start" className="input" type="date" value={form.periodStart}
-                onChange={e => setForm({ ...form, periodStart: e.target.value })} />
-            </div>
-            <div className="field">
-              <label htmlFor="re-new-end">Period end</label>
-              <input id="re-new-end" className="input" type="date" value={form.periodEnd}
-                onChange={e => setForm({ ...form, periodEnd: e.target.value })} />
-            </div>
-            <div className="field">
-              <label htmlFor="re-new-reportto">Report to</label>
-              <input id="re-new-reportto" className="input" placeholder="e.g. Accounts / Director"
-                value={form.reportTo} onChange={e => setForm({ ...form, reportTo: e.target.value })} />
-            </div>
-          </div>
-          <div className="field">
-            <label htmlFor="re-new-purpose">Business purpose</label>
-            <textarea id="re-new-purpose" className="input" rows={2} value={form.businessPurpose}
-              onChange={e => setForm({ ...form, businessPurpose: e.target.value })} />
-          </div>
-          <div className="form-actions">
-            <Button variant="ghost" onClick={() => setShowModal(false)}>Cancel</Button>
-            <Button type="submit" variant="accent" loading={saving}>
-              {saving ? 'Creating…' : 'Create report'}
-            </Button>
-          </div>
-        </form>
-      </Modal>
+      {meta && (dialog === 'new' || dialog === 'expense') && (
+        <ReportFormModal mode={dialog} meta={meta} onClose={() => setDialog('')}
+          onDone={id => navigate(`/expenses/${id}${dialog === 'expense' ? '?add=1' : ''}`)} />
+      )}
+      {meta && dialog === 'settings' && (
+        <ExpenseSettingsModal meta={meta} onClose={() => setDialog('')}
+          onSaved={message => { setDialog(''); setSuccess(message); fetchData(); }} />
+      )}
     </>
   );
 }

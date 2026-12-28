@@ -1,5 +1,6 @@
 // Run workflow and payout pieces that need the database: pre-payroll
 // checks for a run, and expense claims paid with a month's salary.
+import { reimbursableTotal } from '../expenseCalc';
 import { prisma } from '../../config/database';
 import { hasValidPan } from './taxCalc';
 import { prePayrollChecks, joinsAfter, PayrollCheck } from './payoutCalc';
@@ -40,14 +41,15 @@ export async function prePayrollChecksFor(organizationId: string, run: any, tdsC
 }
 
 // ---- Expense claims paid with salary -----------------------------------------
-export const claimTotal = (report: { lines: { amount: number }[] }) =>
-  r2(report.lines.reduce((s, l) => s + Number(l.amount || 0), 0));
+// What a claim pays the employee; lines the company paid itself are left out.
+export const claimTotal = (report: { lines: { amount: number; reimbursable: boolean }[] }) =>
+  reimbursableTotal(report.lines);
 
 // Re-total an entry's reimbursement from the claims attached to it.
 export async function syncReimbursement(entryId: string): Promise<number> {
   const reports = await prisma.expenseReport.findMany({
     where: { payrollEntryId: entryId },
-    include: { lines: { select: { amount: true } } },
+    include: { lines: { select: { amount: true, reimbursable: true } } },
   });
   const reimbursement = r2(reports.reduce((s, r) => s + claimTotal(r), 0));
   await prisma.payslipEntry.update({ where: { id: entryId }, data: { reimbursement } });
@@ -67,7 +69,7 @@ export async function setRunClaimStatus(runId: string, status: 'REIMBURSED' | 'A
 export async function claimsOfEntry(entryId: string) {
   const reports = await prisma.expenseReport.findMany({
     where: { payrollEntryId: entryId },
-    include: { lines: { select: { amount: true } } },
+    include: { lines: { select: { amount: true, reimbursable: true } } },
     orderBy: { reportNumber: 'asc' },
   });
   return reports.map(r => ({ reportNumber: r.reportNumber, title: r.title, amount: claimTotal(r) }));

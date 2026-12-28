@@ -63,5 +63,51 @@
 .re-job-status.is-error { color: var(--danger); }
 .bar-track.re-job-bar { margin-top: 6px; }
 
-/* Line modal */
-.re-receipt-note { margin-bottom: 12px; }
+/* Expense form: receipt beside the fields */
+.ef-grid { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 24px; align-items: start; }
+.ef-receipt {
+  display: flex; flex-direction: column; gap: 12px; justify-content: center; min-height: 380px; padding: 16px;
+  border: 1px dashed var(--border-strong); border-radius: var(--radius); background: var(--surface); text-align: center;
+}
+.ef-receipt.is-over { border-color: var(--primary); background: var(--surface-2); }
+/* Inputs share the wide dialog's grey, so the fields sit on a card */
+.ef-fields, .ef-bulk { background: var(--surface); border-radius: var(--radius); }
+.ef-fields { padding: 18px 20px; }
+.ef-drop p { margin: 4px auto 14px; max-width: 300px; }
+.ef-drop-actions { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; }
+.btn.ef-camera { display: none; }
+@media (pointer: coarse) { .btn.ef-camera { display: inline-flex; } }
+.ef-preview { max-height: 460px; overflow: auto; border-radius: var(--radius-sm); }
+.ef-preview-img { display: block; max-width: 100%; margin: 0 auto; }
+.ef-preview-pdf iframe { display: block; width: 100%; height: 420px; border: 0; margin-bottom: 8px; }
+.ef-preview-full { max-height: 76vh; }
+.ef-preview-full iframe { height: 70vh; }
+.ef-receipt-bar { display: flex; align-items: center; gap: 8px; }
+.ef-receipt-name { flex: 1; min-width: 0; text-align: left; font-size: 12.5px; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ef-scan { font-size: 12.5px; color: var(--text-2); margin: 0; }
+.ef-mileage { display: flex; justify-content: space-between; align-items: center; padding: 10px 14px; border-radius: var(--radius-sm); background: var(--surface-2); font-size: 13.5px; }
+.ef-gst { margin-top: 16px; }
+.ef-gst summary { cursor: pointer; font-size: 13px; font-weight: 600; color: var(--primary); margin-bottom: 12px; }
+.ef [aria-invalid='true'], .ef-bulk [aria-invalid='true'] { border-color: var(--danger); box-shadow: inset 0 0 0 1px var(--danger); }
+.ef-purpose { margin-bottom: 16px; font-size: 13.5px; color: var(--text-2); }
+.re-card-title.ef-settings-gap { margin: 24px 0 4px; }
+
+/* Missing details and warnings on a line */
+.ef-desc { min-width: 230px; }
+.ef-flags { list-style: none; margin: 6px 0 0; padding: 0; font-size: 12px; color: var(--warning); }
+.ef-flags .is-missing { color: var(--danger); font-weight: 600; }
+
+/* Bulk grid */
+.ef-bulk .table { min-width: 960px; }
+.ef-bulk .table td { padding: 5px 4px; }
+.ef-bulk .input, .ef-bulk .select { width: 100%; min-width: 0; padding-left: 8px; padding-right: 8px; }
+.ef-bulk .table td:nth-child(2), .ef-bulk .table td:nth-child(3) { width: 145px; }
+.ef-bulk .table td:nth-child(5) { width: 110px; }
+.ef-bulk-check { text-align: center; }
+
+@media (max-width: 800px) {
+  .ef-grid { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+  .ef-receipt { min-height: 0; }
+  .ef-preview { max-height: 260px; }
+  .ef-preview-pdf iframe { height: 220px; }
+}

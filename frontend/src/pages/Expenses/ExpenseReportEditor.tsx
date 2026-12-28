@@ -1,27 +1,37 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { useParams, useNavigate, Link } from 'react-router-dom';
+import { useParams, useNavigate, useSearchParams, Link } from 'react-router-dom';
 import { expensesAPI } from '../../api/expenses';
 import {
   PageHeader, StatCard, EmptyState, LoadingBlock, ErrorAlert, Modal, BackButton, SuccessAlert,
 } from '../../components/ui';
 import { Button, ButtonLink } from '../../components/Button';
 import { Icon } from '../../components/Layout/nav';
-import { preprocessImage, ocrImage, parseReceipt } from '../../utils/ocr';
-import { formatINR, formatDate } from '../../utils/format';
+import { parseReceipt } from '../../utils/ocr';
+import { openReceipt, receiptFileProblem } from '../../utils/receiptFile';
+import { formatDate } from '../../utils/format';
+import { errorText, listOf, money } from '../../utils/expense';
+import BulkExpenseGrid from './BulkExpenseGrid';
+import ExpenseLineForm from './ExpenseLineForm';
+import ReceiptPreview from './ReceiptPreview';
+import ReportFormModal from './ReportFormModal';
 import { EXPENSE_STATUS_TONES } from './ExpensesList';
 import { confirmDialog } from '../../components/feedback';
-
-const EMPTY_LINE = {
-  date: '', category: 'TRAVEL', description: '', merchant: '', amount: '',
-  receiptData: '', receiptFilename: '', ocrText: '',
-};
 
 const ACTION_LABELS: Record<string, { label: string; icon?: string; danger?: boolean; confirm?: string }> = {
   submit: { label: 'Submit', icon: 'send' },
   approve: { label: 'Approve', icon: 'checkCircle' },
-  reject: { label: 'Reject', danger: true, confirm: 'Reject this report? The employee can edit and resubmit.' },
+  reject: { label: 'Reject', danger: true },
   reimburse: { label: 'Mark reimbursed', icon: 'banknote', confirm: 'Mark this report as reimbursed?' },
 };
+
+// Distance, client, bill and GST, under the description
+const lineExtras = (l: any) => [
+  l.distanceKm ? `${l.distanceKm} km at ${money(l.ratePerKm)}` : '',
+  l.client?.name || '',
+  l.billNumber ? `Bill ${l.billNumber}` : '',
+  l.gstin ? `GSTIN ${l.gstin}` : '',
+  l.gstAmount ? `GST ${money(l.gstAmount)}` : '',
+].filter(Boolean).join(' · ');
 
 interface OcrJob {
   id: number;
@@ -35,13 +45,17 @@ export default function ExpenseReportEditor() {
   const { reportId } = useParams<{ reportId: string }>();
   const navigate = useNavigate();
   const [report, setReport] = useState<any>(null);
-  const [meta, setMeta] = useState<any>({ categories: [], statuses: [], employees: [] });
+  const [meta, setMeta] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState('');
+  const [params, setParams] = useSearchParams();
+  // line: null = a new expense
   const [lineModal, setLineModal] = useState<{ open: boolean; line: any | null }>({ open: false, line: null });
-  const [form, setForm] = useState<any>(EMPTY_LINE);
-  const [saving, setSaving] = useState(false);
+  const [dialog, setDialog] = useState<'' | 'bulk' | 'details' | 'reject'>('');
+  const [reason, setReason] = useState('');
+  const [rejecting, setRejecting] = useState(false);
+  const [receipt, setReceipt] = useState<{ dataUri: string; filename: string } | null>(null);
   const [jobs, setJobs] = useState<OcrJob[]>([]);
   const [dragOver, setDragOver] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -65,35 +79,44 @@ export default function ExpenseReportEditor() {
 
   useEffect(() => { fetchData(); }, [fetchData]);
 
+  // Arriving from "Add expense" on the list: open the form straight away
+  const wantsAdd = params.get('add') === '1';
+  const canAdd = Boolean(report?.editable && meta);
+  useEffect(() => {
+    if (!wantsAdd || !canAdd) return;
+    setLineModal({ open: true, line: null });
+    setParams({}, { replace: true });
+  }, [wantsAdd, canAdd, setParams]);
+
   // ---- OCR ingestion -----------------------------------------------------
   const processFiles = async (files: File[]) => {
     for (const file of files) {
-      if (!file.type.startsWith('image/')) {
-        setError(`${file.name}: only images can be scanned — attach PDFs on a line manually.`);
-        continue;
-      }
+      const problem = receiptFileProblem(file);
+      if (problem) { setError(`${file.name}: ${problem}`); continue; }
       const jobId = ++jobSeq.current;
       const updateJob = (patch: Partial<OcrJob>) =>
         setJobs(js => js.map(j => (j.id === jobId ? { ...j, ...patch } : j)));
       setJobs(js => [...js, { id: jobId, name: file.name, status: 'preprocessing', progress: 0 }]);
       try {
-        const { processed, original } = await preprocessImage(file);
+        const opened = await openReceipt(file);
         updateJob({ status: 'recognizing' });
-        const { text } = await ocrImage(processed, pct => updateJob({ progress: pct }));
+        // One that cannot be read is still kept, with its details left empty
+        const text = await opened.read(pct => updateJob({ progress: pct })).catch(() => '');
         const parsed = parseReceipt(text);
         await expensesAPI.addLine(reportId!, {
-          date: parsed.date || new Date().toISOString().split('T')[0],
-          category: 'TRAVEL',
-          description: parsed.gstin ? `GSTIN ${parsed.gstin}` : '',
+          // What could not be read is left empty and asked for before submitting
+          draft: true,
+          date: parsed.date,
+          gstin: parsed.gstin,
           merchant: parsed.merchant,
-          amount: parsed.amount || 0.01,
-          receiptData: original,
+          amount: parsed.amount,
+          receiptData: opened.data,
           receiptFilename: file.name,
           ocrText: text,
         });
         updateJob({
           status: 'done', progress: 100,
-          message: `${parsed.merchant || 'receipt'} · ${parsed.amount ? formatINR(parsed.amount) : 'amount not found — edit the line'}`,
+          message: `${parsed.merchant || 'receipt'} · ${parsed.amount ? money(parsed.amount) : 'amount not found, edit the line'}`,
         });
         fetchData();
       } catch (err: any) {
@@ -109,35 +132,10 @@ export default function ExpenseReportEditor() {
   };
 
   // ---- Line CRUD ---------------------------------------------------------
-  const openLine = (line: any | null) => {
-    setForm(line ? {
-      date: line.date || '', category: line.category, description: line.description,
-      merchant: line.merchant, amount: line.amount,
-      receiptData: '', receiptFilename: line.receiptFilename, ocrText: '',
-    } : EMPTY_LINE);
-    setLineModal({ open: true, line });
-  };
-
-  const handleSaveLine = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setSaving(true);
-    try {
-      const payload: any = { ...form };
-      if (!payload.receiptData) delete payload.receiptData; // keep existing receipt
-      if (lineModal.line) await expensesAPI.updateLine(lineModal.line.id, payload);
-      else await expensesAPI.addLine(reportId!, payload);
-      setLineModal({ open: false, line: null });
-      setError('');
-      fetchData();
-    } catch (err: any) {
-      setError(err.response?.data?.error || 'Failed to save line');
-    } finally {
-      setSaving(false);
-    }
-  };
+  const openLine = (line: any | null) => setLineModal({ open: true, line });
 
   const handleDeleteLine = async (line: any) => {
-    if (!await confirmDialog(`Remove this ${formatINR(line.amount)} line?`)) return;
+    if (!await confirmDialog(`Remove this ${money(line.amount)} expense?`)) return;
     try {
       await expensesAPI.deleteLine(line.id);
       fetchData();
@@ -149,22 +147,14 @@ export default function ExpenseReportEditor() {
   const viewReceipt = async (line: any) => {
     try {
       const res = await expensesAPI.getReceipt(line.id);
-      const win = window.open('', '_blank');
-      if (win) {
-        win.document.write(
-          `<title>${line.receiptFilename || 'receipt'}</title>
-           <body style="margin:0;background:#111;display:grid;place-items:center;min-height:100vh;">
-           ${res.data.dataUri.startsWith('data:image/')
-             ? `<img src="${res.data.dataUri}" style="max-width:100%;"/>`
-             : `<iframe src="${res.data.dataUri}" style="width:100vw;height:100vh;border:none;"></iframe>`}
-           </body>`);
-      }
+      setReceipt(res.data);
     } catch (err: any) {
       setError(err.response?.data?.error || 'Failed to open receipt');
     }
   };
 
   const doAction = async (action: string) => {
+    if (action === 'reject') { setReason(''); setDialog('reject'); return; }
     const cfg = ACTION_LABELS[action];
     if (cfg.confirm && !await confirmDialog(cfg.confirm)) return;
     try {
@@ -174,6 +164,22 @@ export default function ExpenseReportEditor() {
       fetchData();
     } catch (err: any) {
       setError(err.response?.data?.error || 'Action failed');
+    }
+  };
+
+  const reject = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setRejecting(true);
+    try {
+      const res = await expensesAPI.changeStatus(report.id, 'reject', reason.trim());
+      setSuccess(res.data.message);
+      setError('');
+      fetchData();
+    } catch (err) {
+      setError(errorText(err, 'The report could not be rejected'));
+    } finally {
+      setRejecting(false);
+      setDialog('');
     }
   };
 
@@ -188,7 +194,7 @@ export default function ExpenseReportEditor() {
   };
 
   if (loading) return <LoadingBlock label="Loading report…" />;
-  if (!report) {
+  if (!report || !meta) {
     return <EmptyState icon="⌯" title="Report not found"
       action={<ButtonLink to="/expenses">Back to expenses</ButtonLink>} />;
   }
@@ -213,6 +219,7 @@ export default function ExpenseReportEditor() {
           <>
             <span className={`badge ${EXPENSE_STATUS_TONES[report.status]}`}>{report.status.toLowerCase()}</span>
             <ButtonLink to={`/expenses/${report.id}/print`} icon="printer">Print report</ButtonLink>
+            {report.editable && <Button icon="pen" onClick={() => setDialog('details')}>Edit details</Button>}
             {report.status === 'DRAFT' && (
               <Button variant="danger" onClick={handleDeleteReport}>Delete</Button>
             )}
@@ -233,11 +240,14 @@ export default function ExpenseReportEditor() {
       <ErrorAlert message={error} onDismiss={() => setError('')} />
       <SuccessAlert message={success} onDismiss={() => setSuccess('')} />
 
+      {report.businessPurpose && <p className="ef-purpose"><span className="re-strong">Purpose:</span> {report.businessPurpose}</p>}
+
       <div className="stat-grid">
-        <StatCard label="Total claimed" value={formatINR(report.total)} icon="banknote" tone="primary" />
+        <StatCard label="Total spent" value={money(report.total)} icon="receipt" tone="primary" />
+        <StatCard label="To reimburse" value={money(report.reimbursable)} icon="banknote" tone="success"
+          sub={report.reimbursable !== report.total ? `${money(report.total - report.reimbursable)} paid by the company` : undefined} />
         <StatCard label="Expense lines" value={report.lines.length}
-          sub={`${report.lines.filter((l: any) => l.hasReceipt).length} with receipts`} icon="receipt" tone="info" />
-        <StatCard label="Business purpose" value={report.businessPurpose || '—'} icon="briefcase" tone="warning" />
+          sub={`${report.lines.filter((l: any) => l.hasReceipt).length} with receipts`} icon="layers" tone="info" />
       </div>
 
       {report.approvals?.length > 0 && (
@@ -284,11 +294,11 @@ export default function ExpenseReportEditor() {
           }}
         >
           <Icon name="receipt" size={28} className="re-dropzone-icon" />
-          <div className="re-strong">Drop receipt photos here, or click to choose</div>
+          <div className="re-strong">Drop receipts here, or click to choose</div>
           <div className="text-sm-muted re-dropzone-hint">
-            OCR reads the amount, date and merchant, attaches the image, and adds an editable line.
+            Each photo or PDF becomes an expense. It is read for the amount, date and merchant.
           </div>
-          <input ref={fileRef} type="file" accept="image/*" multiple hidden
+          <input ref={fileRef} type="file" accept="image/*,application/pdf" multiple hidden
             onChange={e => { processFiles(Array.from(e.target.files || [])); e.target.value = ''; }} />
         </div>
       )}
@@ -300,7 +310,7 @@ export default function ExpenseReportEditor() {
               <div className="re-job">
                 <span className="re-job-name">{j.name}</span>
                 <span className={`re-job-status${j.status === 'done' ? ' is-done' : j.status === 'error' ? ' is-error' : ''}`}>
-                  {j.status === 'preprocessing' && 'enhancing image…'}
+                  {j.status === 'preprocessing' && 'opening the file…'}
                   {j.status === 'recognizing' && <>reading text… <span className="num">{j.progress}%</span></>}
                   {j.status === 'done' && <><Icon name="checkCircle" size={14} className="re-inline-icon" />{j.message}</>}
                   {j.status === 'error' && <><Icon name="alert" size={14} className="re-inline-icon" />{j.message}</>}
@@ -320,14 +330,17 @@ export default function ExpenseReportEditor() {
       {/* Lines */}
       <div className="card">
         <div className="card-header">
-          <h3>Expense lines</h3>
+          <h3>Expenses</h3>
           {report.editable && (
-            <Button size="sm" icon="plus" onClick={() => openLine(null)}>Add line</Button>
+            <div className="cluster re-actions-group">
+              <Button size="sm" onClick={() => setDialog('bulk')}>Add several</Button>
+              <Button size="sm" variant="primary" icon="plus" onClick={() => openLine(null)}>Add expense</Button>
+            </div>
           )}
         </div>
         {report.lines.length === 0 ? (
           <EmptyState icon="🧾" title="No expenses yet"
-            message="Drop receipt photos above, or add a line manually." />
+            message="Drop receipts above, or add an expense yourself." />
         ) : (
           <div className="table-wrap">
             <table className="table">
@@ -343,18 +356,32 @@ export default function ExpenseReportEditor() {
                   <tr key={l.id}>
                     <td className="re-date">{l.date ? formatDate(l.date) : '—'}</td>
                     <td>
-                      <span className="badge badge-neutral">
-                        {catOf(l.category)?.icon} {catOf(l.category)?.label || l.category}
-                      </span>
+                      {l.category ? (
+                        <span className="badge badge-neutral">
+                          {catOf(l.category)?.icon} {catOf(l.category)?.label || l.category}
+                        </span>
+                      ) : '—'}
                     </td>
-                    <td className="text-muted">{l.description || '—'}</td>
+                    <td className="text-muted ef-desc">
+                      {l.description || (l.distanceKm || l.client ? '' : '—')}
+                      {lineExtras(l) && <div className="re-sub">{lineExtras(l)}</div>}
+                      {(l.missing.length > 0 || l.warnings.length > 0) && (
+                        <ul className="ef-flags">
+                          {l.missing.length > 0 && <li className="is-missing">Needs {listOf(l.missing)}</li>}
+                          {l.warnings.map((w: string) => <li key={w}>{w}</li>)}
+                        </ul>
+                      )}
+                    </td>
                     <td>{l.merchant || '—'}</td>
                     <td>
                       {l.hasReceipt ? (
                         <Button variant="ghost" size="sm" icon="receipt" onClick={() => viewReceipt(l)}>View</Button>
                       ) : <span className="text-muted">—</span>}
                     </td>
-                    <td className="num re-strong">{formatINR(l.amount)}</td>
+                    <td className="num re-strong">
+                      {l.amount > 0 ? money(l.amount) : '—'}
+                      {!l.reimbursable && <div className="re-sub">Company paid</div>}
+                    </td>
                     <td>
                       {report.editable && (
                         <div className="row-actions">
@@ -367,7 +394,7 @@ export default function ExpenseReportEditor() {
                 ))}
                 <tr className="totals-row">
                   <td colSpan={5}>Total ({report.currency})</td>
-                  <td className="num">{formatINR(report.total)}</td>
+                  <td className="num">{money(report.total)}</td>
                   <td />
                 </tr>
               </tbody>
@@ -376,58 +403,34 @@ export default function ExpenseReportEditor() {
         )}
       </div>
 
-      {/* Line modal */}
-      <Modal title={lineModal.line ? 'Edit expense line' : 'Add expense line'}
-        open={lineModal.open} onClose={() => setLineModal({ open: false, line: null })}>
-        <form onSubmit={handleSaveLine}>
-          <div className="form-grid mb-14">
-            <div className="field">
-              <label htmlFor="re-line-date">Date</label>
-              <input id="re-line-date" className="input" type="date" value={form.date}
-                onChange={e => setForm({ ...form, date: e.target.value })} />
-            </div>
-            <div className="field">
-              <label htmlFor="re-line-category">Category</label>
-              <select id="re-line-category" className="select" value={form.category}
-                onChange={e => setForm({ ...form, category: e.target.value })}>
-                {meta.categories.map((c: any) => (
-                  <option key={c.value} value={c.value}>{c.label}</option>
-                ))}
-              </select>
-            </div>
-            <div className="field">
-              <label htmlFor="re-line-amount">Amount *</label>
-              <div className="input-unit"><span className="unit">₹</span>
-                <input id="re-line-amount" className="input num" type="number" min={0.01} step="0.01" required autoFocus
-                  value={form.amount} onChange={e => setForm({ ...form, amount: e.target.value })} />
-              </div>
-            </div>
+      {lineModal.open && (
+        <ExpenseLineForm key={lineModal.line?.id || 'new'} reportId={report.id} line={lineModal.line} meta={meta}
+          onClose={() => setLineModal({ open: false, line: null })} onSaved={fetchData} />
+      )}
+      {dialog === 'bulk' && (
+        <BulkExpenseGrid reportId={report.id} meta={meta} onClose={() => setDialog('')}
+          onSaved={message => { setSuccess(message); fetchData(); }} />
+      )}
+      {dialog === 'details' && (
+        <ReportFormModal mode="edit" report={report} meta={meta} onClose={() => setDialog('')}
+          onDone={() => { setDialog(''); setSuccess('Report details saved'); fetchData(); }} />
+      )}
+      <Modal title="Reject this report" open={dialog === 'reject'} onClose={() => setDialog('')}>
+        <form onSubmit={reject}>
+          <div className="field">
+            <label htmlFor="re-reason">What needs to be corrected? *</label>
+            <textarea id="re-reason" className="input" rows={3} required autoFocus maxLength={300} value={reason}
+              onChange={e => setReason(e.target.value)} />
           </div>
-          <div className="form-grid mb-14">
-            <div className="field">
-              <label htmlFor="re-line-merchant">Merchant</label>
-              <input id="re-line-merchant" className="input" placeholder="e.g. Hotel Saravana Bhavan"
-                value={form.merchant} onChange={e => setForm({ ...form, merchant: e.target.value })} />
-            </div>
-            <div className="field">
-              <label htmlFor="re-line-desc">Description</label>
-              <input id="re-line-desc" className="input" placeholder="e.g. Lunch with client"
-                value={form.description} onChange={e => setForm({ ...form, description: e.target.value })} />
-            </div>
-          </div>
-          {lineModal.line?.hasReceipt && (
-            <p className="text-sm-muted re-receipt-note">
-              <Icon name="receipt" size={14} className="re-inline-icon" />
-              Receipt attached ({lineModal.line.receiptFilename || 'image'}) — kept as-is.
-            </p>
-          )}
+          <p className="text-sm-muted">The employee sees this, and can edit the report and submit it again.</p>
           <div className="form-actions">
-            <Button variant="ghost" onClick={() => setLineModal({ open: false, line: null })}>Cancel</Button>
-            <Button type="submit" variant="accent" loading={saving}>
-              {saving ? 'Saving…' : lineModal.line ? 'Save changes' : 'Add line'}
-            </Button>
+            <Button variant="ghost" onClick={() => setDialog('')}>Cancel</Button>
+            <Button type="submit" variant="danger" loading={rejecting} disabled={!reason.trim()}>Reject report</Button>
           </div>
         </form>
+      </Modal>
+      <Modal title={receipt?.filename || 'Receipt'} open={Boolean(receipt)} onClose={() => setReceipt(null)} size="xl">
+        {receipt && <div className="ef-preview ef-preview-full"><ReceiptPreview dataUri={receipt.dataUri} name={receipt.filename} /></div>}
       </Modal>
     </>
   );

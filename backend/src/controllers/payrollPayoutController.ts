@@ -565,7 +565,7 @@ export const payrollPayoutController = {
           { status: 'APPROVED', payrollEntryId: null, personId: { in: run.entries.map(e => e.personId) } },
         ],
       },
-      include: { lines: { select: { amount: true } }, person: { select: { id: true, name: true, employeeNo: true } } },
+      include: { lines: { select: { amount: true, reimbursable: true } }, person: { select: { id: true, name: true, employeeNo: true } } },
       orderBy: { reportNumber: 'asc' },
     });
     const claims = reports.map(r => ({
@@ -588,7 +588,7 @@ export const payrollPayoutController = {
     if (run.inputsLockedAt) throw new AppError(400, 'Inputs for this run are locked. Unlock them to make changes.');
     const report = await prisma.expenseReport.findFirst({
       where: { id: str(req.body.reportId), organizationId },
-      include: { lines: { select: { amount: true } }, person: { select: { name: true } } },
+      include: { lines: { select: { amount: true, reimbursable: true } }, person: { select: { name: true } } },
     });
     if (!report) throw new AppError(404, 'Expense claim not found');
     const entry = await prisma.payslipEntry.findUnique({ where: { runId_personId: { runId: run.id, personId: report.personId } } });

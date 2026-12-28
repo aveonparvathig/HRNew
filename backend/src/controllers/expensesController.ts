@@ -7,16 +7,11 @@ import { amountInWords } from '../services/payrollCalc';
 import { approvalChainOf } from '../services/orgChart';
 import { afterDecision, approvalSteps, canApprove } from '../services/expenseApproval';
 import { actorName } from '../services/payroll/audit';
+import {
+  EXPENSE_CATEGORIES, ExpenseSettingsLike, NO_SETTINGS, OtherLine, VEHICLES, categoryLabel, claimedTotal, lineInput, lineName, listOf,
+  lineWarnings, missingFields, receiptProblem, reimbursableTotal, settingsInput, vehicleLabel,
+} from '../services/expenseCalc';
 import { escapeHtml } from '../utils/html';
-
-export const EXPENSE_CATEGORIES = [
-  { value: 'TRAVEL', label: 'Travel / Fuel', icon: '⛟' },
-  { value: 'LODGING', label: 'Lodging', icon: '⌂' },
-  { value: 'FOOD', label: 'Food & Meals', icon: '✚' },
-  { value: 'LOCAL', label: 'Local Transport', icon: '➜' },
-  { value: 'TOLL', label: 'Toll / Parking', icon: '▣' },
-  { value: 'OTHER', label: 'Other', icon: '◌' },
-];
 
 export const EXPENSE_STATUSES = [
   { value: 'DRAFT', label: 'Draft' },
@@ -46,7 +41,7 @@ const fmtDate = (d: any) => d
   ? new Date(String(d) + 'T00:00:00').toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' })
   : '—';
 
-const categoryLabel = (v: string) => EXPENSE_CATEGORIES.find(c => c.value === v)?.label || v;
+const MAX_BULK_ROWS = 50;
 
 async function nextReportNumber(organizationId: string): Promise<string> {
   const year = new Date().getFullYear();
@@ -74,6 +69,7 @@ async function fetchOrgReport(id: string, organizationId: string, withLines: fal
       ...(withLines ? {
         lines: {
           orderBy: [{ date: 'asc' }, { createdAt: 'asc' }],
+          include: { client: { select: { id: true, name: true } } },
           ...(withLines === 'summary' ? { omit: { receiptData: true } } : {}),
         },
       } : {}),
@@ -126,6 +122,43 @@ async function assertReportAccess(req: any, reportPersonId: string) {
   }
 }
 
+// Reading a report: its owner, HR, and anyone on its approval chain, past
+// or current. An approver has to see the receipts they are signing off.
+async function assertCanView(req: any, report: { id: string; personId: string }) {
+  const actor = await loadActor(req);
+  if (!selfScoped(actor) || actor.personId === report.personId) return;
+  const onChain = actor.personId
+    ? await prisma.expenseApproval.count({ where: { reportId: report.id, approverId: actor.personId } }) : 0;
+  if (!onChain) throw new AppError(404, 'Expense report not found');
+}
+
+async function settingsOf(organizationId: string): Promise<ExpenseSettingsLike> {
+  const s = await prisma.expenseSettings.findUnique({ where: { organizationId } });
+  if (!s) return NO_SETTINGS;
+  return {
+    carRatePerKm: s.carRatePerKm, bikeRatePerKm: s.bikeRatePerKm, receiptAbove: s.receiptAbove,
+    categoryLimits: (s.categoryLimits || {}) as Record<string, number>,
+  };
+}
+
+async function assertClients(organizationId: string, ids: (string | null)[]) {
+  const wanted = [...new Set(ids.filter((x): x is string => Boolean(x)))];
+  if (wanted.length === 0) return;
+  const found = await prisma.incomeClient.count({ where: { id: { in: wanted }, organizationId } });
+  if (found !== wanted.length) throw new AppError(400, 'Pick a client from the list');
+}
+
+// The employee's other claims on the same days, to spot the same bill twice.
+async function otherLinesOf(organizationId: string, personId: string, lines: any[]): Promise<OtherLine[]> {
+  const dates = [...new Set(lines.map(l => l.date).filter(Boolean))] as string[];
+  if (dates.length === 0) return [];
+  const rows = await prisma.expenseLine.findMany({
+    where: { organizationId, date: { in: dates }, report: { personId } },
+    select: { id: true, date: true, amount: true, report: { select: { reportNumber: true } } },
+  });
+  return rows.map(r => ({ id: r.id, date: r.date, amount: r.amount, reportNumber: r.report.reportNumber }));
+}
+
 // receiptFilename is kept in sync with receiptData on every write, so it can
 // answer hasReceipt even when the blob column wasn't fetched.
 const lineJSON = (l: any) => ({
@@ -133,8 +166,6 @@ const lineJSON = (l: any) => ({
   receiptData: undefined,
   hasReceipt: Boolean(l.receiptData || l.receiptFilename),
 });
-
-const totalOf = (lines: any[]) => round2(lines.reduce((s, l) => s + (l.amount || 0), 0));
 
 export const expensesController = {
   async getMeta(req: any, res: Response) {
@@ -149,11 +180,47 @@ export const expensesController = {
       select: { id: true, name: true, employeeNo: true, designation: true },
       orderBy: [{ joinDate: { sort: 'asc', nulls: 'last' } }, { name: 'asc' }],
     });
+    const [clients, merchants, settings] = await Promise.all([
+      prisma.incomeClient.findMany({
+        where: { organizationId: orgId, isActive: true }, select: { id: true, name: true }, orderBy: { name: 'asc' },
+      }),
+      // Suggestions while typing: an employee's own past merchants
+      prisma.expenseLine.findMany({
+        where: {
+          organizationId: orgId, merchant: { not: '' },
+          ...(selfScoped(actor) ? { report: { personId: actor.personId || 'none' } } : {}),
+        },
+        distinct: ['merchant'], select: { merchant: true }, orderBy: { merchant: 'asc' }, take: 200,
+      }),
+      settingsOf(orgId),
+    ]);
     res.json({
       categories: EXPENSE_CATEGORIES,
+      vehicles: VEHICLES,
       statuses: EXPENSE_STATUSES,
       employees,
+      clients,
+      merchants: merchants.map(m => m.merchant),
+      settings,
+      ownOnly: selfScoped(actor),
+      myPersonId: actor.personId,
     });
+  },
+
+  async getSettings(req: any, res: Response) {
+    res.json(await settingsOf(req.user?.organizationId));
+  },
+
+  async updateSettings(req: any, res: Response) {
+    const organizationId = req.user?.organizationId;
+    const actor = await loadActor(req);
+    if (selfScoped(actor)) throw new AppError(403, 'Only admins and HR can change expense settings');
+    const data = settingsInput(req.body);
+    if (typeof data === 'string') throw new AppError(400, data);
+    await prisma.expenseSettings.upsert({
+      where: { organizationId }, create: { organizationId, ...data }, update: data,
+    });
+    res.json({ ...data, message: 'Expense settings saved' });
   },
 
   async getReports(req: any, res: Response) {
@@ -182,24 +249,25 @@ export const expensesController = {
       },
       include: {
         person: { select: { id: true, name: true, employeeNo: true } },
-        lines: { select: { amount: true } },
+        lines: { select: { amount: true, reimbursable: true } },
       },
       orderBy: { createdAt: 'desc' },
     });
     const rows = reports.map(r => ({
       ...r,
       lines: undefined,
-      total: totalOf(r.lines),
+      total: claimedTotal(r.lines),
+      reimbursable: reimbursableTotal(r.lines),
       lineCount: r.lines.length,
     }));
     res.json({
       reports: rows,
       pendingTotal: round2(rows
         .filter(r => ['SUBMITTED', 'APPROVED'].includes(r.status))
-        .reduce((s, r) => s + r.total, 0)),
+        .reduce((s, r) => s + r.reimbursable, 0)),
       reimbursedTotal: round2(rows
         .filter(r => r.status === 'REIMBURSED')
-        .reduce((s, r) => s + r.total, 0)),
+        .reduce((s, r) => s + r.reimbursable, 0)),
     });
   },
 
@@ -233,18 +301,23 @@ export const expensesController = {
   async getReportDetail(req: any, res: Response) {
     const orgId = req.user?.organizationId;
     const report = await fetchOrgReport(req.params.reportId, orgId, 'summary');
+    await assertCanView(req, report);
     const actor = await loadActor(req);
-    const staff = ['SUPER_ADMIN', 'HR'].includes(actor.role);
+    const staff = !selfScoped(actor);
     const isOwner = actor.personId === report.personId;
-    const steps = await prisma.expenseApproval.findMany({ where: { reportId: report.id } });
-    // The owner, HR, and anyone on the approval chain (current or past) can open it
-    const onChain = Boolean(actor.personId) && steps.some(s => s.approverId === actor.personId);
-    if (!staff && !isOwner && !onChain) throw new AppError(404, 'Expense report not found');
+    const [steps, settings, others] = await Promise.all([
+      prisma.expenseApproval.findMany({ where: { reportId: report.id } }),
+      settingsOf(orgId),
+      otherLinesOf(orgId, report.personId, report.lines),
+    ]);
     const canApproveNow = report.status === 'SUBMITTED' && (report.currentApproverId ? canApprove(report, actor.role, actor.personId) : staff);
     res.json({
       ...report,
-      lines: report.lines.map(lineJSON),
-      total: totalOf(report.lines),
+      lines: report.lines.map(lineJSON).map((l: any) => ({
+        ...l, missing: missingFields(l), warnings: lineWarnings(l, settings, report, others),
+      })),
+      total: claimedTotal(report.lines),
+      reimbursable: reimbursableTotal(report.lines),
       approvals: approvalView(steps),
       canApproveNow,
       editable: EDITABLE_STATUSES.has(report.status) && (isOwner || staff),
@@ -274,7 +347,8 @@ export const expensesController = {
     for (const f of ['periodStart', 'periodEnd']) {
       if (b[f] !== undefined) data[f] = b[f] || null;
     }
-    if (b.personId !== undefined) {
+    // Whose report it is can only be corrected by HR
+    if (b.personId !== undefined && !selfScoped(await loadActor(req))) {
       const person = await prisma.person.findFirst({
         where: { id: str(b.personId), organizationId: orgId, isEmployee: true },
       });
@@ -309,6 +383,8 @@ export const expensesController = {
 
     // Approve / reject — route through the reporting chain when there is one
     if (action === 'approve' || action === 'reject') {
+      const note = str(req.body.note).trim().slice(0, 300);
+      if (action === 'reject' && !note) throw new AppError(400, 'Say why the report is rejected, so it can be corrected');
       const steps = await prisma.expenseApproval.findMany({ where: { reportId: report.id }, orderBy: { level: 'asc' } });
       if (steps.length > 0) {
         if (!canApprove(report, actor.role, actor.personId)) throw new AppError(403, 'This report is waiting for someone else to approve it.');
@@ -316,7 +392,7 @@ export const expensesController = {
         const outcome = afterDecision(action, level, steps.length);
         await prisma.expenseApproval.updateMany({
           where: { reportId: report.id, level },
-          data: { decision: action === 'approve' ? 'APPROVED' : 'REJECTED', note: str(req.body.note).slice(0, 300), decidedAt: new Date(), approverName: await actorName(req.user?.userId) },
+          data: { decision: action === 'approve' ? 'APPROVED' : 'REJECTED', note, decidedAt: new Date(), approverName: await actorName(req.user?.userId) },
         });
         const nextStep = outcome.nextLevel ? steps.find(s => s.level === outcome.nextLevel) : null;
         const updated = await prisma.expenseReport.update({
@@ -327,7 +403,15 @@ export const expensesController = {
       }
       // No chain (top-level employee): HR approves directly, as before
       await requireApprover(req);
-      const updated = await prisma.expenseReport.update({ where: { id: report.id }, data: { status: next, currentApproverId: null } });
+      // Kept as a single step, so the decision and its reason show on the report
+      const decided = {
+        organizationId: orgId, approverId: actor.personId || '', approverName: await actorName(req.user?.userId),
+        decision: action === 'approve' ? 'APPROVED' : 'REJECTED', note, decidedAt: new Date(),
+      };
+      const [, updated] = await prisma.$transaction([
+        prisma.expenseApproval.create({ data: { reportId: report.id, level: 1, ...decided } }),
+        prisma.expenseReport.update({ where: { id: report.id }, data: { status: next, currentApproverId: null } }),
+      ]);
       return res.json({ ...updated, message: `Report ${next.toLowerCase()}` });
     }
 
@@ -335,8 +419,14 @@ export const expensesController = {
     await assertReportAccess(req, report.personId);
     if (OWNER_ACTIONS.has(action)) await requireApprover(req);
     if (action === 'submit') {
-      const lineCount = await prisma.expenseLine.count({ where: { reportId: report.id } });
-      if (lineCount === 0) throw new AppError(400, 'Add at least one expense line before submitting');
+      const { lines } = await fetchOrgReport(report.id, orgId, 'summary');
+      if (lines.length === 0) throw new AppError(400, 'Add at least one expense line before submitting');
+      const incomplete = lines
+        .map((l: any, i: number) => ({ name: lineName(l, i), missing: missingFields(l) }))
+        .filter((l: any) => l.missing.length > 0);
+      if (incomplete.length > 0) {
+        throw new AppError(400, `Complete these before submitting: ${incomplete.map((l: any) => `${l.name} needs ${listOf(l.missing)}`).join('; ')}`);
+      }
     }
     const extra = action === 'submit'
       ? { submittedOn: new Date().toISOString().split('T')[0], ...(await startApprovalChain(orgId, report)) }
@@ -352,26 +442,44 @@ export const expensesController = {
     await assertReportAccess(req, report.personId);
     assertEditable(report);
     const b = req.body;
-    const amount = Number(b.amount);
-    if (!amount || amount <= 0) throw new AppError(400, 'A positive amount is required');
-    if (b.receiptData && b.receiptData.length > 11_000_000) {
-      throw new AppError(400, 'Receipts must be under 8 MB');
-    }
+    const data = lineInput(b, await settingsOf(orgId), { draft: b.draft === true });
+    if (typeof data === 'string') throw new AppError(400, data);
+    const badReceipt = receiptProblem(b.receiptData);
+    if (badReceipt) throw new AppError(400, badReceipt);
+    await assertClients(orgId, [data.clientId]);
     const line = await prisma.expenseLine.create({
       data: {
         organizationId: orgId,
         reportId: report.id,
-        date: b.date || null,
-        category: EXPENSE_CATEGORIES.some(c => c.value === b.category) ? b.category : 'OTHER',
-        description: str(b.description),
-        merchant: str(b.merchant),
-        amount: round2(amount),
+        ...data,
         receiptData: str(b.receiptData),
         receiptFilename: b.receiptData ? (str(b.receiptFilename) || 'receipt.jpg') : '',
         ocrText: str(b.ocrText).slice(0, 20000),
       },
     });
     res.status(201).json(lineJSON(line));
+  },
+
+  // Several lines typed in one go: all are saved, or none
+  async addLines(req: any, res: Response) {
+    const orgId = req.user?.organizationId;
+    const report = await fetchOrgReport(req.params.reportId, orgId);
+    await assertReportAccess(req, report.personId);
+    assertEditable(report);
+    const rows = Array.isArray(req.body.lines) ? req.body.lines : [];
+    if (rows.length === 0) throw new AppError(400, 'Fill in at least one row');
+    if (rows.length > MAX_BULK_ROWS) throw new AppError(400, `Add up to ${MAX_BULK_ROWS} rows at a time`);
+    const settings = await settingsOf(orgId);
+    const lines = rows.map((row: any, i: number) => {
+      const data = lineInput(row, settings);
+      if (typeof data === 'string') throw new AppError(400, `Row ${Number(row?.row) || i + 1}: ${data}`);
+      return data;
+    });
+    await assertClients(orgId, lines.map((l: any) => l.clientId));
+    await prisma.expenseLine.createMany({
+      data: lines.map((l: any) => ({ organizationId: orgId, reportId: report.id, ...l })),
+    });
+    res.status(201).json({ count: lines.length, message: `Added ${lines.length} expense${lines.length === 1 ? '' : 's'}` });
   },
 
   async updateLine(req: any, res: Response) {
@@ -384,23 +492,14 @@ export const expensesController = {
     await assertReportAccess(req, line.report.personId);
     assertEditable(line.report);
     const b = req.body;
-    const data: any = {};
-    if (b.amount !== undefined) {
-      const amount = Number(b.amount);
-      if (!amount || amount <= 0) throw new AppError(400, 'A positive amount is required');
-      data.amount = round2(amount);
-    }
-    if (b.date !== undefined) data.date = b.date || null;
-    if (b.category !== undefined) {
-      data.category = EXPENSE_CATEGORIES.some(c => c.value === b.category) ? b.category : 'OTHER';
-    }
-    for (const f of ['description', 'merchant', 'receiptFilename']) {
-      if (b[f] !== undefined) data[f] = str(b[f]);
-    }
+    const input = lineInput(b, await settingsOf(orgId), { before: line });
+    if (typeof input === 'string') throw new AppError(400, input);
+    await assertClients(orgId, [input.clientId]);
+    const data: any = { ...input };
+    if (b.ocrText !== undefined) data.ocrText = str(b.ocrText).slice(0, 20000);
     if (b.receiptData !== undefined) {
-      if (b.receiptData && b.receiptData.length > 11_000_000) {
-        throw new AppError(400, 'Receipts must be under 8 MB');
-      }
+      const badReceipt = receiptProblem(b.receiptData);
+      if (badReceipt) throw new AppError(400, badReceipt);
       data.receiptData = str(b.receiptData);
       data.receiptFilename = b.receiptData
         ? (str(b.receiptFilename ?? line.receiptFilename) || 'receipt.jpg')
@@ -427,10 +526,10 @@ export const expensesController = {
     const orgId = req.user?.organizationId;
     const line = await prisma.expenseLine.findFirst({
       where: { id: req.params.lineId, organizationId: orgId },
-      include: { report: { select: { personId: true } } },
+      include: { report: { select: { id: true, personId: true } } },
     });
     if (!line || !line.receiptData) throw new AppError(404, 'No receipt attached');
-    await assertReportAccess(req, line.report.personId);
+    await assertCanView(req, line.report);
     res.json({ filename: line.receiptFilename || 'receipt', dataUri: line.receiptData, ocrText: line.ocrText });
   },
 
@@ -438,17 +537,27 @@ export const expensesController = {
   async printReport(req: any, res: Response) {
     const orgId = req.user?.organizationId;
     const report = await fetchOrgReport(req.params.reportId, orgId, 'full');
-    await assertReportAccess(req, report.personId);
+    await assertCanView(req, report);
     const brand = await orgBrand(orgId);
-    const total = totalOf(report.lines);
+    const total = claimedTotal(report.lines);
+    const owed = reimbursableTotal(report.lines);
+    // Bill, GST, client and distance go under the description
+    const extras = (l: any) => [
+      l.distanceKm ? `${l.distanceKm} km by ${vehicleLabel(l.vehicle).toLowerCase()} at ${inr(l.ratePerKm)} per km` : '',
+      l.client ? `Client: ${l.client.name}` : '',
+      l.billNumber ? `Bill no. ${l.billNumber}` : '',
+      l.gstin ? `GSTIN ${l.gstin}` : '',
+      l.gstAmount ? `GST ${inr(l.gstAmount)}` : '',
+      l.reimbursable ? '' : 'Paid by the company, not reimbursed',
+    ].filter(Boolean).map(esc).join(' · ');
     const primary = brand.brandPrimary || '#4f46e5';
     const accent = brand.brandAccent || '#312e81';
 
     const rows = report.lines.map((l: any) => `
       <tr>
         <td>${fmtDate(l.date)}</td>
-        <td>${esc(categoryLabel(l.category))}</td>
-        <td>${esc(l.description || '—')}</td>
+        <td>${esc(categoryLabel(l.category) || '—')}</td>
+        <td>${esc(l.description || '—')}${extras(l) ? `<div style="font-size:11px;color:#64748b;">${extras(l)}</div>` : ''}</td>
         <td>${esc(l.merchant || '—')}</td>
         <td style="text-align:center;">${l.receiptData ? '📎' : ''}</td>
         <td class="amt">${inr(l.amount)}</td>
@@ -461,7 +570,7 @@ export const expensesController = {
           <div style="font-size:12px;color:#555;margin-bottom:6px;">
             Receipt ${i + 1}: ${esc(l.merchant || l.description || '')} — ${inr(l.amount)} (${fmtDate(l.date)})
           </div>
-          <img src="${l.receiptData}" style="max-width:100%;max-height:430px;border:1px solid #ddd;border-radius:6px;"/>
+          <img src="${esc(l.receiptData)}" style="max-width:100%;max-height:430px;border:1px solid #ddd;border-radius:6px;"/>
         </div>`).join('');
 
     const html = `
@@ -498,8 +607,8 @@ export const expensesController = {
       <td>Submitted On</td><td>${fmtDate(report.submittedOn)}</td>
     </tr>
     <tr>
-      <td>Report To</td><td>${esc(report.reportTo || '—')}</td>
-      <td>Period</td><td>${fmtDate(report.periodStart)} – ${fmtDate(report.periodEnd)}</td>
+      <td>Period</td><td${report.reportTo ? '' : ' colspan="3"'}>${fmtDate(report.periodStart)} – ${fmtDate(report.periodEnd)}</td>
+      ${report.reportTo ? `<td>Report To</td><td>${esc(report.reportTo)}</td>` : ''}
     </tr>
     ${report.businessPurpose ? `<tr><td>Business Purpose</td><td colspan="3">${esc(report.businessPurpose)}</td></tr>` : ''}
   </table>
@@ -511,8 +620,12 @@ export const expensesController = {
       <td colspan="5" style="background:#eef2ff;font-weight:700;">Total (${esc(report.currency)})</td>
       <td class="amt" style="background:#eef2ff;font-weight:700;font-size:14px;">${inr(total)}</td>
     </tr>
+    ${owed !== total ? `<tr>
+      <td colspan="5" style="font-weight:700;">To reimburse</td>
+      <td class="amt" style="font-weight:700;">${inr(owed)}</td>
+    </tr>` : ''}
   </table>
-  <p style="font-size:12px;color:#475569;margin-top:6px;">${esc(amountInWords(total))}</p>
+  <p style="font-size:12px;color:#475569;margin-top:6px;">${esc(amountInWords(owed))}</p>
 
   <table style="width:100%;margin-top:44px;"><tr>
     <td style="width:50%;">

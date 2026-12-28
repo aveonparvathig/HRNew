@@ -15,6 +15,10 @@ router.use(requireModule('expenses'));
 
 router.get('/meta', asyncHandler((req, res) => expensesController.getMeta(req, res)));
 
+// Mileage rates and the rules approvers are warned about
+router.get('/settings', asyncHandler((req, res) => expensesController.getSettings(req, res)));
+router.put('/settings', asyncHandler((req, res) => expensesController.updateSettings(req, res)));
+
 // Lines addressed directly (before /:reportId)
 router.put('/lines/:lineId', asyncHandler((req, res) => expensesController.updateLine(req, res)));
 router.delete('/lines/:lineId', asyncHandler((req, res) => expensesController.deleteLine(req, res)));
@@ -28,6 +32,7 @@ router.put('/:reportId', asyncHandler((req, res) => expensesController.updateRep
 router.delete('/:reportId', asyncHandler((req, res) => expensesController.deleteReport(req, res)));
 router.post('/:reportId/status', asyncHandler((req, res) => expensesController.changeStatus(req, res)));
 router.post('/:reportId/lines', asyncHandler((req, res) => expensesController.addLine(req, res)));
+router.post('/:reportId/lines/bulk', asyncHandler((req, res) => expensesController.addLines(req, res)));
 router.get('/:reportId/print', asyncHandler((req, res) => expensesController.printReport(req, res)));
 
 export default router;
