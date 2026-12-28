@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { applyScan, emptyLine, isBlankRow, isValidGstin, lineErrors, mileageRate } from '../expense';
+import { applyScan, clearScan, emptyLine, isBlankRow, isValidGstin, lineErrors, mileageRate } from '../expense';
 
 const good = emptyLine({ date: '2026-12-01', category: 'FOOD', amount: '100' });
 const scan = { amount: 450, date: '2026-11-20', merchant: 'HOTEL SARAVANA', gstin: '' };
@@ -24,6 +24,12 @@ describe('expense line form', () => {
   it('never replaces what the user typed with what the scan read', () => {
     const next = applyScan({ ...good, merchant: 'My cafe' }, scan, new Set(['merchant', 'amount']));
     expect(next).toMatchObject({ merchant: 'My cafe', amount: '100', date: '2026-11-20' });
+  });
+
+  it('takes back an earlier scan but keeps what was typed', () => {
+    const scanned = emptyLine({ date: '2026-11-20', merchant: 'HOTEL', amount: '450', gstin: '33AABCU9603R1ZU', category: 'FOOD' });
+    expect(clearScan(scanned, '2026-12-28', new Set(['amount', 'category'])))
+      .toMatchObject({ date: '2026-12-28', merchant: '', amount: '450', gstin: '', category: 'FOOD' });
   });
 
   it('uses a scanned GST number only when its check character fits', () => {

@@ -5,9 +5,10 @@ import { Button } from '../../components/Button';
 import { CheckCard, Field, FieldGrid } from '../../components/form';
 import { Icon } from '../../components/Layout/nav';
 import { toast } from '../../components/feedback';
-import { ocrImage, parseReceipt, preprocessImage } from '../../utils/ocr';
+import { parseReceipt } from '../../utils/ocr';
+import { openReceipt, receiptFileProblem } from '../../utils/receiptFile';
 import {
-  MAX_RECEIPT_BYTES, applyScan, emptyLine, errorText, isValidGstin, lineErrors, lineToForm, mileageRate, money, readAsDataUri, today,
+  applyScan, clearScan, emptyLine, errorText, isValidGstin, lineErrors, lineToForm, mileageRate, money, today,
 } from '../../utils/expense';
 import type { LineErrors, LineForm } from '../../utils/expense';
 import ReceiptPreview from './ReceiptPreview';
@@ -39,6 +40,7 @@ export default function ExpenseLineForm({ reportId, line, meta, onClose, onSaved
   // Fields the user has filled in; a scan leaves these alone
   const touched = useRef(new Set<string>(line
     ? Object.entries(lineToForm(line)).filter(([, v]) => v !== '').map(([k]) => k) : []));
+  const startDate = useRef(form.date); // the date shown before any receipt was read
   const ocrText = useRef('');
   const scanId = useRef(0); // a newer receipt, or a closed form, makes an older scan stale
   const fileRef = useRef<HTMLInputElement>(null);
@@ -70,28 +72,18 @@ export default function ExpenseLineForm({ reportId, line, meta, onClose, onSaved
     setScan(null);
     setScanNote('');
     setError('');
-    if (file.type === 'application/pdf') {
-      if (file.size > MAX_RECEIPT_BYTES) { setError('The PDF must be under 8 MB.'); return; }
-      try {
-        const data = await readAsDataUri(file);
-        if (id !== scanId.current) return;
-        ocrText.current = '';
-        setReceipt({ data, name: file.name });
-        setReceiptChanged(true);
-        setScanNote('PDF attached. Fill in the details yourself: only photos are read automatically.');
-      } catch (err: any) { setError(err.message); }
-      return;
-    }
-    if (!file.type.startsWith('image/')) { setError('Add a photo or a PDF.'); return; }
+    const problem = receiptFileProblem(file);
+    if (problem) { setError(problem); return; }
     try {
       setScan({ pct: 0 });
-      const { processed, original } = await preprocessImage(file);
+      const opened = await openReceipt(file);
       if (id !== scanId.current) return;
       ocrText.current = '';
-      setReceipt({ data: original, name: file.name });
+      setReceipt({ data: opened.data, name: file.name });
+      setForm(f => clearScan(f, startDate.current, touched.current));
       setReceiptChanged(true);
       try {
-        const { text } = await ocrImage(processed, pct => { if (id === scanId.current) setScan({ pct }); });
+        const text = await opened.read(pct => { if (id === scanId.current) setScan({ pct }); });
         if (id !== scanId.current) return;
         const parsed = parseReceipt(text);
         ocrText.current = text;
@@ -102,10 +94,10 @@ export default function ExpenseLineForm({ reportId, line, meta, onClose, onSaved
           ? 'Filled in from the receipt. Check the details before saving.'
           : 'The amount could not be read. Please type it in.');
       } catch {
-        if (id === scanId.current) setScanNote('The photo is attached, but could not be read. Please type the details in.');
+        if (id === scanId.current) setScanNote('The receipt is attached, but could not be read. Please type the details in.');
       }
     } catch {
-      if (id === scanId.current) setError('This photo could not be opened. Try a JPG or PNG.');
+      if (id === scanId.current) setError('This file could not be opened. Try a JPG, PNG or PDF.');
     } finally {
       if (id === scanId.current) setScan(null);
     }
@@ -116,6 +108,7 @@ export default function ExpenseLineForm({ reportId, line, meta, onClose, onSaved
     setScan(null);
     setScanNote('');
     setReceipt(null);
+    setForm(f => clearScan(f, startDate.current, touched.current));
     setReceiptChanged(true);
     ocrText.current = '';
   };
@@ -147,6 +140,7 @@ export default function ExpenseLineForm({ reportId, line, meta, onClose, onSaved
       removeReceipt();
       setReceiptChanged(false);
       touched.current = new Set(form.clientId ? ['clientId'] : []);
+      startDate.current = form.date;
       setForm(emptyLine({ date: form.date, clientId: form.clientId }));
       setShowGst(false);
       window.setTimeout(() => document.getElementById('ef-category')?.focus(), 0);
@@ -186,7 +180,7 @@ export default function ExpenseLineForm({ reportId, line, meta, onClose, onSaved
               <div className="ef-drop">
                 <Icon name="receipt" size={30} className="re-dropzone-icon" />
                 <div className="re-strong">{mileage ? 'Attach a map or log (optional)' : 'Drop the receipt here'}</div>
-                <p className="text-sm-muted">A photo fills in the details for you. PDFs are attached as they are. Up to 8 MB.</p>
+                <p className="text-sm-muted">A photo or PDF fills in the details for you. Up to 8 MB.</p>
                 <div className="ef-drop-actions">
                   <Button size="sm" onClick={() => fileRef.current?.click()}>Choose a file</Button>
                   <Button size="sm" className="ef-camera" onClick={() => cameraRef.current?.click()}>Take a photo</Button>

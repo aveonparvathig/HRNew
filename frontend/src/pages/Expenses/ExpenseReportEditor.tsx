@@ -6,9 +6,10 @@ import {
 } from '../../components/ui';
 import { Button, ButtonLink } from '../../components/Button';
 import { Icon } from '../../components/Layout/nav';
-import { preprocessImage, ocrImage, parseReceipt } from '../../utils/ocr';
+import { parseReceipt } from '../../utils/ocr';
+import { openReceipt, receiptFileProblem } from '../../utils/receiptFile';
 import { formatDate } from '../../utils/format';
-import { MAX_RECEIPT_BYTES, errorText, listOf, money, readAsDataUri } from '../../utils/expense';
+import { errorText, listOf, money } from '../../utils/expense';
 import BulkExpenseGrid from './BulkExpenseGrid';
 import ExpenseLineForm from './ExpenseLineForm';
 import ReceiptPreview from './ReceiptPreview';
@@ -90,29 +91,17 @@ export default function ExpenseReportEditor() {
   // ---- OCR ingestion -----------------------------------------------------
   const processFiles = async (files: File[]) => {
     for (const file of files) {
-      const isPdf = file.type === 'application/pdf';
-      if (!isPdf && !file.type.startsWith('image/')) {
-        setError(`${file.name}: add a photo or a PDF.`);
-        continue;
-      }
-      if (isPdf && file.size > MAX_RECEIPT_BYTES) {
-        setError(`${file.name}: the PDF must be under 8 MB.`);
-        continue;
-      }
+      const problem = receiptFileProblem(file);
+      if (problem) { setError(`${file.name}: ${problem}`); continue; }
       const jobId = ++jobSeq.current;
       const updateJob = (patch: Partial<OcrJob>) =>
         setJobs(js => js.map(j => (j.id === jobId ? { ...j, ...patch } : j)));
       setJobs(js => [...js, { id: jobId, name: file.name, status: 'preprocessing', progress: 0 }]);
       try {
-        if (isPdf) {
-          await expensesAPI.addLine(reportId!, { draft: true, receiptData: await readAsDataUri(file), receiptFilename: file.name });
-          updateJob({ status: 'done', progress: 100, message: 'PDF attached. Edit the line to fill in its details' });
-          fetchData();
-          continue;
-        }
-        const { processed, original } = await preprocessImage(file);
+        const opened = await openReceipt(file);
         updateJob({ status: 'recognizing' });
-        const { text } = await ocrImage(processed, pct => updateJob({ progress: pct }));
+        // One that cannot be read is still kept, with its details left empty
+        const text = await opened.read(pct => updateJob({ progress: pct })).catch(() => '');
         const parsed = parseReceipt(text);
         await expensesAPI.addLine(reportId!, {
           // What could not be read is left empty and asked for before submitting
@@ -121,7 +110,7 @@ export default function ExpenseReportEditor() {
           gstin: parsed.gstin,
           merchant: parsed.merchant,
           amount: parsed.amount,
-          receiptData: original,
+          receiptData: opened.data,
           receiptFilename: file.name,
           ocrText: text,
         });
@@ -307,7 +296,7 @@ export default function ExpenseReportEditor() {
           <Icon name="receipt" size={28} className="re-dropzone-icon" />
           <div className="re-strong">Drop receipts here, or click to choose</div>
           <div className="text-sm-muted re-dropzone-hint">
-            Each photo or PDF becomes an expense. Photos are read for the amount, date and merchant.
+            Each photo or PDF becomes an expense. It is read for the amount, date and merchant.
           </div>
           <input ref={fileRef} type="file" accept="image/*,application/pdf" multiple hidden
             onChange={e => { processFiles(Array.from(e.target.files || [])); e.target.value = ''; }} />
@@ -321,7 +310,7 @@ export default function ExpenseReportEditor() {
               <div className="re-job">
                 <span className="re-job-name">{j.name}</span>
                 <span className={`re-job-status${j.status === 'done' ? ' is-done' : j.status === 'error' ? ' is-error' : ''}`}>
-                  {j.status === 'preprocessing' && 'enhancing image…'}
+                  {j.status === 'preprocessing' && 'opening the file…'}
                   {j.status === 'recognizing' && <>reading text… <span className="num">{j.progress}%</span></>}
                   {j.status === 'done' && <><Icon name="checkCircle" size={14} className="re-inline-icon" />{j.message}</>}
                   {j.status === 'error' && <><Icon name="alert" size={14} className="re-inline-icon" />{j.message}</>}

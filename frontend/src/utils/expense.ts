@@ -69,6 +69,16 @@ export function lineErrors(form: LineForm, rate: number | null): LineErrors {
   return e;
 }
 
+// Take back what an earlier receipt filled in, before another is read or when
+// it is removed. What the user typed stays.
+export const clearScan = (form: LineForm, date: string, touched: ReadonlySet<string>): LineForm => ({
+  ...form,
+  date: touched.has('date') ? form.date : date,
+  merchant: touched.has('merchant') ? form.merchant : '',
+  amount: touched.has('amount') ? form.amount : '',
+  gstin: touched.has('gstin') ? form.gstin : '',
+});
+
 // Put what a scan found into the form, leaving alone anything the user typed.
 export function applyScan(form: LineForm, parsed: ReturnType<typeof parseReceipt>, touched: ReadonlySet<string>): LineForm {
   const next = { ...form };

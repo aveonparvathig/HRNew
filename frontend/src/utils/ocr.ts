@@ -148,7 +148,7 @@ export function parseReceipt(text: string): ParsedReceipt {
   //     else the largest decimal number on the receipt.
   let amount: number | null = null;
   const labeled = [...flat.matchAll(
-    /(?:grand\s*total|net\s*(?:amount|payable|total)|total\s*(?:amount|payable|value)?|amount\s*(?:payable|due)|bill\s*amount|payable)\s*[:\-–]?\s*(?:rs\.?|inr|₹|r5|k)?\s*([\d,]+(?:\.\d{1,2})?)/gi,
+    /(?:grand\s*total|net\s*(?:amount|payable|total)|total\s*(?:amount|payable|value)?|amount\s*(?:payable|due)|bill\s*amount|payable)\s*[:\-–]?\s*(?:\(?(?:rs\.?|inr|₹)\)|rs\.?|inr|₹|r5|k)?\s*[:\-–]?\s*(?:rs\.?|₹)?\s*([\d,]+(?:\.\d{1,2})?)/gi,
   )].map(m => toNum(m[1])).filter((n): n is number => n != null && n > 0);
   if (labeled.length) {
     amount = Math.max(...labeled);

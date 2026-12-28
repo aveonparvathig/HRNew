@@ -102,7 +102,7 @@ export default function ExpensesList() {
       <div className="card">
         {(data?.reports || []).length === 0 ? (
           <EmptyState icon="⌯" title={awaiting ? 'Nothing awaiting your approval' : q || status ? 'No matching reports' : 'No expense reports yet'}
-            message={awaiting ? 'Reports waiting for your sign-off will appear here.' : 'Add an expense with its receipt. A photo fills in the details for you.'}
+            message={awaiting ? 'Reports waiting for your sign-off will appear here.' : 'Add an expense with its receipt. A photo or PDF fills in the details for you.'}
             action={!awaiting && !(q || status) && (
               <Button icon="plus" onClick={() => setDialog('expense')}>Add expense</Button>
             )} />
