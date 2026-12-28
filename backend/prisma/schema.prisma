@@ -264,6 +264,7 @@ model IncomeClient {
   features     FeatureStatus[]
   visits       ClientVisit[]
   proformaInvoices ProformaInvoice[]
+  expenseLines     ExpenseLine[]
 
   @@unique([organizationId, name])
   @@map("income_clients")
@@ -914,19 +915,43 @@ model ExpenseLine {
   organizationId  String
   reportId        String
   date            String?
-  category        String   @default("OTHER") // TRAVEL | LODGING | FOOD | LOCAL | TOLL | OTHER
+  category        String   @default("OTHER") // TRAVEL | MILEAGE | LODGING | FOOD | LOCAL | TOLL | OTHER; "" = not picked yet
   description     String   @default("")
   merchant        String   @default("")
   amount          Float    @default(0)
   receiptData     String   @default("") // image/PDF data URI
   receiptFilename String   @default("")
   ocrText         String   @default("") // raw OCR output kept for audit
+  reimbursable    Boolean  @default(true) // false = the company already paid
+  billNumber      String   @default("")
+  gstin           String   @default("") // the seller's
+  gstAmount       Float?
+  clientId        String? // spent for this client
+  // Mileage claims: amount = distanceKm x ratePerKm. The rate is kept so a
+  // later change of rate leaves old claims alone.
+  distanceKm      Float?
+  vehicle         String   @default("") // CAR | BIKE
+  ratePerKm       Float?
   createdAt       DateTime @default(now())
 
   report ExpenseReport @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  client IncomeClient? @relation(fields: [clientId], references: [id], onDelete: SetNull)
 
   @@index([reportId])
+  @@index([clientId])
   @@map("expense_lines")
+}
+
+// Mileage rates and the rules an approver is warned about. Null = no rule.
+model ExpenseSettings {
+  organizationId String   @id
+  carRatePerKm   Float?
+  bikeRatePerKm  Float?
+  receiptAbove   Float? // a receipt is expected above this amount
+  categoryLimits Json     @default("{}") // { FOOD: 1000 }: most for one expense
+  updatedAt      DateTime @updatedAt
+
+  @@map("expense_settings")
 }
 
 // ---------------------------------------------------------------------------

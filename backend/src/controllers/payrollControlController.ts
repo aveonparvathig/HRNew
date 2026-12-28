@@ -432,7 +432,7 @@ export const payrollControlController = {
         ],
       },
       include: {
-        lines: { select: { amount: true } },
+        lines: { select: { amount: true, reimbursable: true } },
         person: { select: { name: true, employeeNo: true } },
         payrollEntry: { select: { paidOn: true, run: { select: { period: true, status: true } } } },
       },
